@@ -1,5 +1,5 @@
 # Malformed Signal Survival Proof
-**Date:** 2026-06-03T07:54:25Z  
+**Date:** 2026-12-11T15:25:38Z  
 **Status:** ✅ CERTIFIED  
 **Result:** 16/16 cases survived
 
@@ -23,8 +23,8 @@ or `analyze_text()`. Every case must either:
 | `corrupt_state_string` | epistemic_state is a raw string | **PASS** | DGICContractViolation: payload.epistemic_state must be an Ep |
 | `corrupt_state_none` | epistemic_state is None | **PASS** | DGICContractViolation: payload.epistemic_state must be an Ep |
 | `contradiction_flag_int` | contradiction_flag is int 1 | **PASS** | DGICContractViolation: payload.contradiction_flag must be a  |
-| `plain_dict_instead_of_dgic` | Raw dict passed instead of DGICInput | **PASS** | DGICContractViolation: Input must be a DGICInput instance. |
-| `none_instead_of_dgic` | None passed as DGICInput | **PASS** | DGICContractViolation: Input must be a DGICInput instance. |
+| `plain_dict_instead_of_dgic` | Raw dict passed instead of DGICInput | **PASS** | DGICContractViolation: Malformed DGIC input dict: None is no |
+| `none_instead_of_dgic` | None passed as DGICInput | **PASS** | DGICContractViolation: Input must be a DGICInput instance or |
 | `empty_signal_list` | aggregate_signals([]) — empty list | **PASS** | AggregationContractViolation: EMPTY_SIGNALS: At least one si |
 | `too_many_signals` | aggregate_signals with 33 signals | **PASS** | AggregationContractViolation: EXCESSIVE_SIGNALS: Maximum 32  |
 | `signal_not_tuple` | Signal element is a plain string | **PASS** | AggregationContractViolation: INVALID_SIGNAL_ELEMENT: signal |

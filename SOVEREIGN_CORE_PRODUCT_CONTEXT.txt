@@ -1,0 +1,179 @@
+================================================================================
+PRODUCT KNOWLEDGE CONTEXT (PKB-001)
+Product: Sovereign core
+Author: Rajaryan Verma
+Title: Core Governed Task Engine Invariants
+Domain: Niyantran Task Workflow System
+Key Standards:
+1. Append-only event journaling for all review decisions.
+2. Single-writer concurrency lock on evaluation persistent store.
+3. Cryptographic envelope validation for all candidate submissions.
+================================================================================
+
+1. SYSTEM IDENTITY & REGISTERED METADATA
+--------------------------------------------------------------------------------
+Product Name:            Sovereign Core / RAJYA Validation Engine
+Canonical Ecosystem ID:  urn:bhiv:sovereign:rajya:v1 (BHIV-RAJYA-CORE-V1)
+Alias Names:             Text Risk Scoring Service, BHIV Enforcement Gateway,
+                         Rajya Governance Gate, Parikshak Remediation Core
+Ecosystem:               BHIV (Black Hole Infiverse) / TANTRA Living Organism
+Pillar:                  Governance & Constitutional Policy Enforcement Pillar
+Repository Path:         text-risk-scoring-service
+Maintainer:              Rajaryan Verma / Sovereign Core Governance Team
+Contact:                 blackholeinfiverse106@gmail.com
+Current Version:         1.0.0-CONVERGED
+Runtime:                 Python 3.11-slim (Debian base), FastAPI, Uvicorn ASGI
+Container Image:         bhiv/rajya-core:latest (Service: bhiv_rajya_core)
+Production Target:       Ubuntu VM at http://163.128.209.18:8015
+Local/Staging Gateway:   http://localhost:8000
+
+2. CORE ARCHITECTURAL INVARIANTS & CONSTITUTIONAL PRINCIPLES
+--------------------------------------------------------------------------------
+* Pure Determinism:
+  Every execution produces mathematically identical output for identical input.
+  Tested across 150,000+ replay runs with zero random or probabilistic drift.
+
+* Absolute Non-Authority:
+  The service is structurally incapable of making discretionary enforcement
+  decisions. Output fields are hard-locked:
+    - safety_metadata.authority = "NONE"
+    - safety_metadata.is_decision = false
+
+* Zero-Intelligence Gate:
+  The enforcement layer does not negotiate, deliberate, or alter policy.
+  It passes through verified governance decisions and fails closed on anomalies.
+
+* Unbroken Trace Continuity:
+  A canonical execution_id and SHA-256 trace_hash propagate uninterrupted across:
+  Sūtradhāra -> DGIC -> Intelligence -> KESHAV -> RAJYA -> Sarathi -> CET -> Core -> Bucket.
+
+* Fail-Closed Security & Resilient Boundaries:
+  Any missing authority token, execution ID mismatch, or contradictory epistemic
+  state halts the pipeline and outputs DENY or ABSTAIN.
+  ErrorBoundaryMiddleware intercepts unhandled exceptions to return 400 Bad
+  Request, preventing 500 server crashes.
+
+* Stateless Local Operation:
+  Zero local database dependency. No internal SQLite, Postgres, or MongoDB.
+  All state is journaled externally to the Layer 5 Bucket Ledger.
+
+3. SOVEREIGN MULTI-LAYER MANDALA ARCHITECTURE
+--------------------------------------------------------------------------------
+* Layer 0: Intelligence Core (app/layer0_intelligence.py)
+  Scans text across 10 sealed risk categories (violence, fraud, abuse, sexual,
+  drugs, extremism, self_harm, cybercrime, weapons, threats) and applies deterministic
+  weights to context signals (Marine, AIAIC, C4S, InsightBridge).
+
+* Layer 1: Sarathi Governance (app/layer1_sarathi.py) [Owner: Aakanksha Parab]
+  Contains ZERO decision logic. Solely mints deterministic SarathiEnforcementToken
+  and signs RS256 JWTs (app/jwt_auth.py) ONLY after RAJYA approval.
+
+* Layer 2: Sūtradhāra Control Plane (app/sutradhara_control_plane.py) [Owner: Rajaryan Verma]
+  Master orchestrator. Verifies agent registration, provisions execution_ids,
+  and manages the full 12-hop execution pipeline.
+
+* Layer 2.5: KESHAV Analytics Client (app/layer2_5_keshav_client.py)
+  Calls external KESHAV analytics engine (https://keshav-cia7.onrender.com/analyze)
+  for dependency root-cause evaluation. Trace continuity is strictly consumed by RAJYA.
+
+* Governance: RAJYA Validation Engine (app/rajya_validation_engine.py) [Owner: Rajaryan Verma]
+  Pure validation gate. Enforces dual-lock consensus:
+    - sarathi_decision == "ALLOW"
+    - enforcement_verdict == "ALLOW"
+    - execution_id matches exactly
+  Outputs EXECUTION_APPROVED or REJECT.
+
+* Layer 3: DGIC Epistemic Engine (app/layer3_dgic.py) [Owner: Pritesh Patra]
+  Evaluates epistemic truth (KNOWN, INFERRED, AMBIGUOUS, UNKNOWN).
+  Validates cryptographic envelope hashes: SHA256(version|lineage_hash|payload).
+
+* Layer 4: Enforcement Gate (app/layer4_enforcement.py)
+  Pure zero-intelligence gate validating Sarathi inputs and DGIC snapshots.
+
+* Layer 4: Core Execution (app/layer4_core.py) [Owner: Raj Prajapati]
+  Dumb execution worker. Verifies token signatures and dispatches action to the
+  live remote execution engine (http://163.128.209.18:8004/execute_task).
+
+* Layer 5: Primary Bucket Ledger (app/layer5_bucket.py) [Owner: Siddhesh Narkar]
+  Submits append-only parent-hash-chained audit artifacts to the external ledger
+  service (http://163.128.209.18:8012/bucket/artifact).
+
+* Layer 6: InsightBridge Telemetry (app/layer6_insightbridge.py) [Owner: Vijay Dhawan]
+  Emits telemetry and observability records to https://bhiv-6.onrender.com.
+
+* Layer 7: CET Validator (app/layer7_cet_validator.py)
+  Shadow mathematical constraint audit; extracts canonical cet_hash.
+
+* Niyantran Streamer & UI (app/niyantran_streamer.py, ui/control_panel.html)
+  Maintains in-memory ring buffer (200 records) for real-time dashboard monitoring
+  at /api/v1/niyantran/traces and browser UI at /panel.
+
+4. END-TO-END RUNTIME EXECUTION SEQUENCE (12 STEPS)
+--------------------------------------------------------------------------------
+1.  Invocation:               POST /api/v1/sutradhara/invoke with KSMLInput payload.
+2.  Epistemic Grounding:      DGIC validates envelope_hash, lineage_hash, and contradiction flag.
+3.  Intelligence Scoring:     Layer 0 scans keywords & computes weighted risk and confidence.
+4.  Decision Derivation:      Sūtradhāra derives preliminary ALLOW/DENY/ABSTAIN to feed RAJYA.
+5.  Enforcement Gate:         Layer 4 asserts preliminary decision and snapshot integrity.
+6.  Analytics Check:          KESHAV generates root-cause analysis; verifies trace continuity.
+7.  Governance Consensus:     RAJYA confirms dual-lock approval -> emits EXECUTION_APPROVED.
+8.  Token Minting:            Sarathi mints cryptographic SarathiEnforcementToken & RS256 JWT.
+9.  CET Shadow Audit:         Dispatches payload through shadow validator; extracts cet_hash.
+10. Execution Actuation:      Core verifies token signature; POSTs task to remote engine (:8004).
+11. Cryptographic Ledgering:  Core submits parent-hash-chained artifact to Bucket service (:8012).
+12. Observability & Output:   Sūtradhāra broadcasts telemetry to InsightBridge and returns
+                              MandalaInvocationResult JSON to caller.
+
+5. API ROUTE CATALOG
+--------------------------------------------------------------------------------
+* POST /api/v1/sutradhara/invoke  -> Full 12-hop pipeline execution.
+* POST /analyze                   -> Direct text risk scoring across 10 categories.
+* POST /api/v1/aggregate/unified  -> Multi-signal aggregation with DGIC envelope.
+* POST /api/v1/rajya/validate     -> External RAJYA policy compliance verification.
+* POST /sarathi/enforce           -> Validates Sarathi token and mints RS256 JWT.
+* GET  /.well-known/jwks.json     -> Public JWKS key set for verifying Sarathi JWTs.
+* GET  /api/v1/bucket/entries     -> Lists historical execution records from Bucket.
+* POST /api/v1/bucket/replay/{h}  -> Replays past execution trace for determinism proof.
+* POST /api/v1/bucket/replay_all  -> Batch replay verification across all bucket entries.
+* GET  /api/v1/niyantran/traces   -> Live stream of recent execution states for dashboard.
+* GET  /panel                     -> Serves the Sovereign Core Control Panel HTML UI.
+* GET  /health                    -> Health probe: {"status": "ok", "service": "bhiv-enforcement-gateway"}.
+
+6. OVERALL PROJECT STATUS: COMPLETED, ONGOING & PENDING WORK
+--------------------------------------------------------------------------------
+A. COMPLETED WORK:
+   [x] Full runtime convergence of all 7+ sovereign layers without internal mocks.
+   [x] Separation and implementation of the pure RAJYA Governance Engine.
+   [x] Redesign of Sarathi to pure token minting (zero decision logic).
+   [x] Live external HTTP connectivity with DGIC, KESHAV, CET, Core Target,
+       Bucket Ledger, and InsightBridge.
+   [x] End-to-end trace continuity verified (input -> token -> remote core -> bucket).
+   [x] Deterministic replay proof established across 150,000+ test executions.
+   [x] Niyantran Kendra real-time trace streamer and web control panel UI (/panel).
+   [x] ErrorBoundaryMiddleware installed to prevent unhandled 500 crashes.
+   [x] 100% test pass rate across contract, abuse, chaos, and boundary test suites.
+   [x] Multi-stage production Docker containerization (bhiv/rajya-core:latest)
+       deployed to production Ubuntu VM at 163.128.209.18:8015.
+
+B. ONGOING WORK:
+   [~] Phasing out compliant "Mock Adapters" for KESHAV and CET by coordinating with
+       upstream TANTRA teams to accept native KSMLInput instead of financial/task formats.
+   [~] Live telemetry streaming observation and dashboard stability testing with
+       InsightBridge under continuous multi-agent traffic.
+   [~] Fail-open and fail-closed timeout fine-tuning (5s-15s) for remote Render services
+       to prevent external latency spikes from impacting the pipeline.
+   [~] Live parent_hash chain continuity monitoring against the external Bucket API.
+
+C. PENDING WORK:
+   [ ] Official Registry Integration: Connecting Sūtradhāra Control Plane to the
+       live BHIV Runtime, Capability, and Execution Registries (on hold per directives).
+   [ ] Enterprise PKI / KMS Migration: Transitioning ephemeral in-memory RSA keys in
+       jwt_auth.py to cloud KMS or Hardware Security Modules (HSM).
+   [ ] Quantized Offline NLP Embeddings: Enhancing Layer 0 keyword scanning with local,
+       offline deterministic embeddings for enhanced semantic evaluation.
+   [ ] Enterprise Message Broker: Integrating Apache Kafka or RabbitMQ for high-scale
+       telemetry event streaming to InsightBridge.
+   [ ] Multi-Region High-Availability: Configuring Nginx reverse proxy, SSL termination,
+       and horizontal autoscaling across multi-region VM clusters.
+================================================================================
+

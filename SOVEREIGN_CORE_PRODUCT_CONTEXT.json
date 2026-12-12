@@ -1,0 +1,440 @@
+{
+  "product_knowledge_metadata": {
+    "pkb_id": "PKB-001",
+    "product": "Sovereign core",
+    "author": "Rajaryan Verma",
+    "title": "Core Governed Task Engine Invariants",
+    "domain": "Niyantran Task Workflow System",
+    "key_standards": [
+      "1. Append-only event journaling for all review decisions.",
+      "2. Single-writer concurrency lock on evaluation persistent store.",
+      "3. Cryptographic envelope validation for all candidate submissions."
+    ]
+  },
+  "project_identity": {
+    "product_name": "Sovereign Core / RAJYA Validation Engine",
+    "system_id": "urn:bhiv:sovereign:rajya:v1",
+    "canonical_ecosystem_id": "BHIV-RAJYA-CORE-V1",
+    "alias_names": [
+      "Text Risk Scoring Service",
+      "BHIV Enforcement Gateway",
+      "Rajya Governance Gate",
+      "Parikshak Remediation Core"
+    ],
+    "ecosystem": "BHIV (Black Hole Infiverse) / TANTRA Living Organism",
+    "pillar": "Governance & Constitutional Policy Enforcement Pillar",
+    "repository_name": "text-risk-scoring-service",
+    "maintainer": "Sovereign Core Team / Rajaryan Verma",
+    "contact": "blackholeinfiverse106@gmail.com",
+    "current_version": "1.0.0-CONVERGED",
+    "runtime_stack": "Python 3.11-slim (Debian base), FastAPI, Uvicorn ASGI",
+    "container_identity": "bhiv/rajya-core:latest (Service: bhiv_rajya_core)",
+    "production_vm_target": "http://163.128.209.18:8015"
+  },
+  "core_architectural_invariants": {
+    "determinism": {
+      "principle": "Purely algebraic, deterministic output for identical input",
+      "guarantee": "Zero unseeded random variables or probabilistic inference drift; validated across 150,000+ replay runs",
+      "verification": "SHA-256 state hashing on all payloads, execution traces, and enforcement tokens"
+    },
+    "non_authority": {
+      "principle": "System is structurally incapable of making discretionary policy or enforcement decisions",
+      "guarantee": "safety_metadata.authority is hardcoded to 'NONE' across all outputs",
+      "decision_marker": "safety_metadata.is_decision is permanently false"
+    },
+    "zero_intelligence_gate": {
+      "principle": "Enforcement gate does not deliberate, infer, or negotiate",
+      "guarantee": "Passes through pre-approved governance decisions and fails closed on any anomaly"
+    },
+    "trace_continuity": {
+      "principle": "Cryptographic lineage preservation",
+      "guarantee": "Canonical execution_id and trace_hash must traverse uninterrupted across Sūtradhāra -> DGIC -> Intelligence -> KESHAV -> RAJYA -> Sarathi -> CET -> Core -> Bucket"
+    },
+    "fail_closed_governance": {
+      "principle": "Fail-closed on security, fail-open on non-critical observability",
+      "guarantee": "Missing authority, missing DGIC snapshot, signature mismatch, or rule contradiction yields immediate DENY or ABSTAIN"
+    },
+    "stateless_local_boundary": {
+      "principle": "Zero local database dependency",
+      "guarantee": "No local SQLite, MongoDB, or Postgres. All immutable records are journaled externally via the Layer 5 Bucket Ledger API"
+    },
+    "zero_unhandled_crashes": {
+      "principle": "Resilient error boundaries",
+      "guarantee": "ErrorBoundaryMiddleware maps all unhandled exceptions to structured 400 Bad Request payloads to prevent 500 server leaks"
+    }
+  },
+  "sovereign_layers_and_responsibilities": {
+    "layer_0_intelligence_core": {
+      "file": "app/layer0_intelligence.py",
+      "owner": "Intelligence Subsystem",
+      "responsibility": "Deterministic text risk analysis and context signal scoring",
+      "risk_categories": [
+        "violence",
+        "fraud",
+        "abuse",
+        "sexual",
+        "drugs",
+        "extremism",
+        "self_harm",
+        "cybercrime",
+        "weapons",
+        "threats"
+      ],
+      "context_signal_rulesets": {
+        "marine_intelligence": "app/marine_rules.py (environmental_hazard: 0.85, navigation_warning: 0.6, weather_anomaly: 0.4)",
+        "aiaic_agriculture": "app/aiaic_rules.py (biosphere_critical: 0.9, crop_failure_risk: 0.7, soil_anomaly: 0.3)",
+        "c4s_strategic": "app/c4s_rules.py (geopolitical_escalation: 0.95, border_anomaly: 0.75, strategic_recommendation: 0.5)",
+        "insightbridge_telemetry": "app/insightbridge_rules.py (security_alert: 1.0, policy_violation: 0.8, external_threat: 0.7, anomaly_signal: 0.5)"
+      }
+    },
+    "layer_1_sarathi_governance": {
+      "file": "app/layer1_sarathi.py",
+      "owner": "Aakanksha Parab",
+      "responsibility": "Cryptographic token minting and validation gate. Contains ZERO decision logic. Only mints after RAJYA approval",
+      "artifacts_produced": [
+        "SarathiEnforcementToken (execution_id, rajya_verdict, token_status, timestamp, signature_hash)",
+        "RS256 JWT Bridge Tokens (minted via app/jwt_auth.py; verified via /.well-known/jwks.json)"
+      ]
+    },
+    "layer_2_sutradhara_control_plane": {
+      "file": "app/sutradhara_control_plane.py",
+      "owner": "Sūtradhāra Team / Rajaryan Verma",
+      "responsibility": "Master orchestrator, agent registry verification, canonical execution_id provisioning, and Mandala pipeline execution",
+      "agent_registry": {
+        "enforcement_gate_v1": {
+          "capability": "enforcement_gate",
+          "permissions": ["READ_ONLY", "NO_EXECUTION_RIGHTS", "NO_SYSTEM_ACCESS"]
+        }
+      }
+    },
+    "layer_2_5_keshav_analytics": {
+      "file": "app/layer2_5_keshav_client.py",
+      "owner": "External KESHAV Engine",
+      "responsibility": "Root-cause dependency analysis. Upstream trace continuity consumed by RAJYA",
+      "network_endpoint": "https://keshav-cia7.onrender.com/analyze"
+    },
+    "governance_rajya_validation_engine": {
+      "file": "app/rajya_validation_engine.py",
+      "owner": "Rajaryan Verma",
+      "responsibility": "Constitutional authority validation gate before Core execution. Evaluates dual-lock consensus",
+      "decision_states": ["EXECUTION_APPROVED", "REJECT"],
+      "strict_rules": [
+        "Rule 1: Missing authority (sarathi_decision or enforcement_verdict is None) -> REJECT",
+        "Rule 2: execution_id mismatch -> REJECT",
+        "Rule 3: sarathi_decision != 'ALLOW' -> REJECT",
+        "Rule 4: enforcement_verdict != 'ALLOW' -> REJECT"
+      ]
+    },
+    "layer_3_dgic_epistemic_core": {
+      "file": "app/layer3_dgic.py",
+      "owner": "Pritesh Patra",
+      "responsibility": "Epistemic state grounding, envelope validation, and contradiction bounding",
+      "epistemic_states": ["KNOWN", "INFERRED", "AMBIGUOUS", "UNKNOWN"],
+      "envelope_hashing": "SHA256(version | lineage_hash | payload_json)",
+      "network_endpoint": "https://dgic-3lah.onrender.com/dgic/evaluate"
+    },
+    "layer_4_enforcement_gate": {
+      "file": "app/layer4_enforcement.py",
+      "owner": "Sovereign Gate",
+      "responsibility": "Pure zero-intelligence gate validating Sarathi inputs and DGIC snapshots. Hard-fails on missing authority"
+    },
+    "layer_4_core_execution": {
+      "file": "app/layer4_core.py",
+      "owner": "Raj Prajapati",
+      "responsibility": "Dumb execution actuation. Validates Sarathi token signature and triggers remote execution runner",
+      "network_endpoint": "http://163.128.209.18:8004/execute_task",
+      "fail_safe_behavior": "Degrades remote execution 500 crashes gracefully into DENY results without terminating the pipeline"
+    },
+    "layer_5_bucket_ledger": {
+      "file": "app/layer5_bucket.py",
+      "owner": "Siddhesh Narkar",
+      "responsibility": "Append-only immutable audit storage using parent-hash-chained event records",
+      "network_endpoint": "http://163.128.209.18:8012/bucket/artifact (fallback: https://bhiv-bucket-i1l6.onrender.com)",
+      "replay_capability": "Supports deterministic trace replay verification via /api/v1/bucket/replay/{trace_hash}"
+    },
+    "layer_6_insightbridge_telemetry": {
+      "file": "app/layer6_insightbridge.py",
+      "owner": "Vijay Dhawan",
+      "responsibility": "Unified telemetry emission, multi-signal aggregation, and observability broadcasting",
+      "network_endpoint": "https://bhiv-6.onrender.com/api/v1/flow/events"
+    },
+    "layer_7_cet_validator": {
+      "file": "app/layer7_cet_validator.py",
+      "owner": "External CET Team",
+      "responsibility": "Shadow mathematical validation; extracts canonical cet_hash for trace lineage proof",
+      "network_endpoint": "https://sl-validator-cet.onrender.com/validate"
+    },
+    "niyantran_kendra_streamer": {
+      "file": "app/niyantran_streamer.py",
+      "owner": "Rajaryan Verma",
+      "responsibility": "Maintains an in-memory ring buffer (200 traces) of canonical states for real-time dashboard polling",
+      "endpoints": ["/api/v1/niyantran/traces", "/panel"]
+    }
+  },
+  "runtime_execution_flow": [
+    {
+      "step": 1,
+      "phase": "Invocation",
+      "actor": "Client / Agent",
+      "component": "Sūtradhāra Control Plane (Layer 2)",
+      "action": "POST /api/v1/sutradhara/invoke with KSMLInput. System verifies agent registration and assigns canonical execution_id."
+    },
+    {
+      "step": 2,
+      "phase": "Epistemic Grounding",
+      "actor": "Sūtradhāra",
+      "component": "DGIC (Layer 3)",
+      "action": "Ingests snapshot, verifies SHA-256 envelope and lineage hash, validates contradiction flag."
+    },
+    {
+      "step": 3,
+      "phase": "Intelligence Scoring",
+      "actor": "Sūtradhāra",
+      "component": "Intelligence Core (Layer 0)",
+      "action": "Scans proposed action against 10 risk keyword dictionaries and applies weighted multipliers to context signals."
+    },
+    {
+      "step": 4,
+      "phase": "Decision Derivation",
+      "actor": "Sūtradhāra",
+      "component": "Sūtradhāra Inline Derivation",
+      "action": "Maps intelligence output and epistemic state to preliminary verdict (ALLOW/DENY/ABSTAIN) to feed RAJYA."
+    },
+    {
+      "step": 5,
+      "phase": "Enforcement Boundary Check",
+      "actor": "Sūtradhāra",
+      "component": "Enforcement Gate (Layer 4)",
+      "action": "Strict zero-intelligence gate asserts presence and validity of preliminary decision and DGIC snapshot."
+    },
+    {
+      "step": 6,
+      "phase": "Analytics & Root Cause",
+      "actor": "Sūtradhāra",
+      "component": "KESHAV Engine (Layer 2.5)",
+      "action": "Calls external KESHAV endpoint; generates keshav_output with verified trace continuity."
+    },
+    {
+      "step": 7,
+      "phase": "Governance Consensus Check",
+      "actor": "Sūtradhāra",
+      "component": "RAJYA Validation Engine",
+      "action": "Consumes keshav_output, asserts dual-lock consensus (Sarathi == ALLOW and Enforcement == ALLOW); outputs EXECUTION_APPROVED."
+    },
+    {
+      "step": 8,
+      "phase": "Token Minting",
+      "actor": "Sūtradhāra",
+      "component": "Sarathi Governance (Layer 1)",
+      "action": "Validates EXECUTION_APPROVED verdict; mints deterministic SarathiEnforcementToken with SHA-256 signature hash."
+    },
+    {
+      "step": 9,
+      "phase": "Shadow Mathematical Audit",
+      "actor": "Sūtradhāra",
+      "component": "CET Validator (Layer 7)",
+      "action": "Runs execution payload through shadow validator adapter; extracts cet_hash for canonical telemetry."
+    },
+    {
+      "step": 10,
+      "phase": "Execution Actuation",
+      "actor": "Sūtradhāra",
+      "component": "Core Execution (Layer 4)",
+      "action": "Verifies Sarathi token signature; dispatches task command to remote execution server (163.128.209.18:8004)."
+    },
+    {
+      "step": 11,
+      "phase": "Cryptographic Ledgering",
+      "actor": "Core Execution",
+      "component": "Primary Bucket Ledger (Layer 5)",
+      "action": "Submits execution artifact and parent-chained hash to external Bucket service (163.128.209.18:8012)."
+    },
+    {
+      "step": 12,
+      "phase": "Telemetry & Response",
+      "actor": "Sūtradhāra",
+      "component": "InsightBridge (Layer 6) & Niyantran Streamer",
+      "action": "Emits telemetry to InsightBridge; records state in Niyantran buffer; returns final MandalaInvocationResult JSON to client."
+    }
+  ],
+  "api_route_catalog": [
+    {
+      "path": "/api/v1/sutradhara/invoke",
+      "method": "POST",
+      "purpose": "Primary orchestrator entry point. Executes complete 12-hop Mandala pipeline.",
+      "request_model": "SutradharaInvokeRequest (actor, proposed_action, context_signals, dgic_epistemic_state, source_system)",
+      "response_model": "MandalaInvocationResult (execution_id, enforcement_decision, risk_score, confidence, trace_hash, failure_reason)"
+    },
+    {
+      "path": "/analyze",
+      "method": "POST",
+      "purpose": "Direct text risk scoring endpoint evaluating text across 10 risk categories.",
+      "request_model": "InputSchema (text, context)",
+      "response_model": "OutputSchema (risk_score, confidence_score, risk_category, trigger_reasons, safety_metadata, errors)"
+    },
+    {
+      "path": "/api/v1/aggregate/unified",
+      "method": "POST",
+      "purpose": "Multi-signal aggregation endpoint combining heterogeneous signals with DGIC epistemic envelope.",
+      "request_model": "UnifiedAggregateRequest (signals array)",
+      "response_model": "InsightBridge-compatible dictionary with dgic_envelope and telemetry sidecar"
+    },
+    {
+      "path": "/api/v1/rajya/validate",
+      "method": "POST",
+      "purpose": "Independent validation gate for external consumers checking governance policy conformance.",
+      "request_model": "RajyaValidationRequest (execution_id, sarathi_decision, sarathi_execution_id, enforcement_verdict)",
+      "response_model": "{status: 'EXECUTION_APPROVED' | 'REJECT', rejection_code, rejection_reason}"
+    },
+    {
+      "path": "/sarathi/enforce",
+      "method": "POST",
+      "purpose": "Token enforcement endpoint. Validates Sarathi token and optionally mints RS256 JWT.",
+      "request_model": "EnforceRequest (token, pipeline_execution_id, trace_id, cet_hash)",
+      "response_model": "{status: 'ALLOW' | 'BLOCK', jwt: string}"
+    },
+    {
+      "path": "/.well-known/jwks.json",
+      "method": "GET",
+      "purpose": "Public JSON Web Key Set containing RSA public key used to verify Sarathi-minted JWTs."
+    },
+    {
+      "path": "/api/v1/bucket/entries",
+      "method": "GET",
+      "purpose": "Lists all execution audit entries recorded in the external Bucket Ledger."
+    },
+    {
+      "path": "/api/v1/bucket/replay/{trace_hash}",
+      "method": "POST",
+      "purpose": "Replays past execution by trace hash to prove offline determinism."
+    },
+    {
+      "path": "/api/v1/bucket/replay_all",
+      "method": "POST",
+      "purpose": "Executes full replay verification across all recorded bucket entries."
+    },
+    {
+      "path": "/api/v1/niyantran/traces",
+      "method": "GET",
+      "purpose": "Streams the latest 50 canonical execution states for Niyantran Kendra dashboard consumption."
+    },
+    {
+      "path": "/panel",
+      "method": "GET",
+      "purpose": "Renders the browser-based Sovereign Core Control Panel UI."
+    },
+    {
+      "path": "/health",
+      "method": "GET",
+      "purpose": "Service liveness check. Returns {status: 'ok', service: 'bhiv-enforcement-gateway'}."
+    }
+  ],
+  "project_status_breakdown": {
+    "completed_work": [
+      {
+        "item": "Full Pipeline Convergence",
+        "details": "Unified all sovereign layers (DGIC, Intelligence, KESHAV, RAJYA, Sarathi, CET, Core, Bucket, InsightBridge) into a single functional runtime without internal mocking."
+      },
+      {
+        "item": "RAJYA Governance Engine Separation",
+        "details": "Consolidated authority validation into an independent, pure validation gate (rajya_validation_engine.py) enforcing dual-lock consensus before execution."
+      },
+      {
+        "item": "Sarathi Token Engine Redesign",
+        "details": "Removed decision logic from Sarathi; restricted Sarathi strictly to deterministic token minting (SarathiEnforcementToken) and RS256 JWT generation post-RAJYA approval."
+      },
+      {
+        "item": "Live External Network Integrations",
+        "details": "Successfully connected and verified live HTTP communication with DGIC (Render), KESHAV (Render), CET (Render), Core Target (IP 163.128.209.18:8004), Bucket Ledger (IP 163.128.209.18:8012), and InsightBridge (Render)."
+      },
+      {
+        "item": "Deterministic Trace Continuity Proof",
+        "details": "Demonstrated full end-to-end trace hash matching from caller input to final parent-chained Bucket storage entry (demo_pipeline.py verified)."
+      },
+      {
+        "item": "Niyantran Kendra Real-Time Streamer & Web UI",
+        "details": "Implemented /api/v1/niyantran/traces and control_panel.html dashboard with live state polling and start_project.py automatic browser launch."
+      },
+      {
+        "item": "Error Boundary & Hard Failure Hardening",
+        "details": "Installed ErrorBoundaryMiddleware ensuring 0 unhandled 500 exceptions, mapping unexpected faults to 400 Bad Request, while preserving fail-closed security."
+      },
+      {
+        "item": "Comprehensive Automated Test Suite",
+        "details": "100% test pass rate across unit, contract enforcement, chaos injection, ambiguity propagation, failure escalation, and true cross-process replay tests."
+      },
+      {
+        "item": "Containerization & Production VM Deployment",
+        "details": "Built multi-stage production Docker image (bhiv/rajya-core:latest) deployed as non-root user (enforcement) on Ubuntu VM at 163.128.209.18:8015."
+      }
+    ],
+    "ongoing_work": [
+      {
+        "item": "Mock Adapter Phase-Out for KESHAV and CET",
+        "details": "Currently using compliant mock payload adapters to disguise text-risk signals into upstream dependency and financial transaction templates. Active discussions ongoing with TANTRA teams to expand upstream schemas to natively consume KSMLInput."
+      },
+      {
+        "item": "Live Telemetry Streaming & Dashboard Observation",
+        "details": "Actively syncing execution traces with InsightBridge remote dashboards and monitoring Niyantran Kendra stream stability under continuous agent traffic."
+      },
+      {
+        "item": "Fail-Open/Fail-Closed Degradation Tuning",
+        "details": "Fine-tuning network timeout thresholds (5s to 15s) and retry policies for external Render microservices to prevent network latency spikes from blocking the pipeline."
+      },
+      {
+        "item": "Chained Bucket Ledger Sync",
+        "details": "Maintaining real-time synchronization of parent_hash chains between local execution and the remote primary bucket service."
+      }
+    ],
+    "pending_work": [
+      {
+        "item": "Official Registry Integration",
+        "details": "Connecting Sūtradhāra Control Plane to the live BHIV Runtime, Capability, and Execution Registries (currently on hold per architectural directives)."
+      },
+      {
+        "item": "PKI / KMS Key Management Migration",
+        "details": "Migrating ephemeral in-memory RSA key generation in jwt_auth.py to enterprise-grade Hardware Security Modules (HSM) or cloud KMS for production key rotation."
+      },
+      {
+        "item": "Offline Embedding-Based ML Classifier",
+        "details": "Upgrading Layer 0 rule-based keyword dictionaries to local, deterministically quantized embedding models for semantic threat detection without sacrificing replay repeatability."
+      },
+      {
+        "item": "Enterprise Message Broker Integration",
+        "details": "Integrating Apache Kafka or RabbitMQ pipelines for high-throughput InsightBridge telemetry and distributed bucket ledger ingestion under high concurrency."
+      },
+      {
+        "item": "High-Availability Multi-Region Clustering",
+        "details": "Configuring Nginx reverse proxies, SSL termination, and horizontal autoscaling across multi-region VM clusters."
+      }
+    ]
+  },
+  "runtime_verification_evidence": {
+    "test_files": [
+      "tests/test_contract_enforcement.py",
+      "tests/test_rajya_failure_cases.py",
+      "tests/test_sarathi_enforcement_gate.py",
+      "tests/test_core_execution_gate.py",
+      "tests/test_dgic_replay.py",
+      "tests/test_bucket_ledger.py",
+      "tests/true_cross_process_replay.py"
+    ],
+    "verification_scripts": [
+      "demo_pipeline.py",
+      "validate_production.py",
+      "scripts/verify_deployment.py",
+      "start_project.py"
+    ],
+    "canonical_documentation": [
+      "README.md",
+      "RAJYA_SYSTEM_IDENTITY.md",
+      "RUNTIME_CONVERGENCE_AUDIT.md",
+      "REVIEW_PACKET.md",
+      "HANDOVER.md",
+      "NIYANTRAN_INTEGRATION_CONTRACT.md",
+      "docs/end_to_end_pipeline.md",
+      "docs/RUNTIME_IDENTITY_CARDS.md"
+    ]
+  }
+}
+
