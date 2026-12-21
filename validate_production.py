@@ -42,9 +42,13 @@ def run_production_validation():
         }
     )
 
+    event = {}
+    e2e_res = None
     # 1. End-to-End Execution
     try:
+        from app.niyantran_streamer import get_recent_traces
         e2e_res = invoke_agent(valid_request)
+        event = next((t for t in get_recent_traces() if t["execution_id"] == valid_request.execution_id), {})
         results["end_to_end"] = {"status": "PASS", "trace_hash": e2e_res.trace_hash, "decision": e2e_res.enforcement_decision.value}
     except Exception as e:
         results["end_to_end"] = {"status": "FAIL", "error": str(e)}
@@ -108,42 +112,33 @@ def run_production_validation():
     except ControlPlaneHardFailure as e:
         results["contract_validation"] = {"status": "PASS", "error": str(e)}
 
-    # 6. Dependency Failure Testing (Bucket)
-    import requests
+    # Test only the ledger boundary. Never patch the shared requests module.
     try:
-        with patch("app.layer5_bucket.requests.post") as mock_post:
-            mock_post.side_effect = requests.exceptions.RequestException("Simulated Network Outage")
+        with patch("app.layer4_core.write_execution_record", return_value=None), \
+             patch("app.layer4_core.requests") as core_http:
+            core_http.post.return_value.status_code = 200
             dep_res = invoke_agent(valid_request)
-            if dep_res.enforcement_decision.value == "ALLOW":
-                results["dependency_failure"] = {"status": "PASS", "behavior": "Fail-Open Policy Honored"}
-            else:
-                results["dependency_failure"] = {"status": "FAIL"}
+            passed = dep_res.enforcement_decision.value == "ALLOW" and dep_res.bucket_status == "UNCONFIRMED"
+            results["dependency_failure"] = {"status": "PASS" if passed else "FAIL",
+                                             "bucket_status": dep_res.bucket_status}
     except Exception as e:
         results["dependency_failure"] = {"status": "FAIL", "error": str(e)}
 
-    # 7. Bucket Persistence Verification
+    # Read back the original execution rather than creating a second artifact.
     try:
-        with patch("app.layer5_bucket.requests.post") as mock_post:
-            mock_post.return_value.status_code = 200
-            invoke_agent(valid_request)
-            if mock_post.called:
-                payload = mock_post.call_args[1]["json"]
-                results["bucket_persistence"] = {"status": "PASS", "artifact_hash": payload["artifact_hash"]}
-            else:
-                results["bucket_persistence"] = {"status": "FAIL"}
+        from app.layer5_bucket import get_bucket_entry
+        record = get_bucket_entry(e2e_res.bucket_artifact_id) if e2e_res and e2e_res.bucket_artifact_id else None
+        passed = (e2e_res.bucket_status == "STORED" and record is not None and
+                  record.get("payload", {}).get("trace_hash") == e2e_res.trace_hash)
+        results["bucket_persistence"] = {"status": "PASS" if passed else "FAIL",
+                                         "artifact_id": e2e_res.bucket_artifact_id}
     except Exception as e:
         results["bucket_persistence"] = {"status": "FAIL", "error": str(e)}
 
-    # 8. Observability Verification
-    try:
-        with patch("app.sutradhara_control_plane.emit_enforcement_telemetry") as mock_telemetry:
-            invoke_agent(valid_request)
-            if mock_telemetry.called:
-                results["observability_verification"] = {"status": "PASS", "emitted": True}
-            else:
-                results["observability_verification"] = {"status": "FAIL"}
-    except Exception as e:
-        results["observability_verification"] = {"status": "FAIL", "error": str(e)}
+    # Read the actual delivery status recorded for this execution.
+    delivery = event.get("insightflow_status", "NOT_ATTEMPTED")
+    results["observability_verification"] = {"status": "PASS" if delivery == "SENT" else "FAIL",
+                                             "delivery": delivery}
 
     with open("PHASE3_PRODUCTION_VALIDATION_PROOF.md", "w") as f:
         f.write("# Phase 3: Production Validation Proof\n\n")

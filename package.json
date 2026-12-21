@@ -1,4 +1,5 @@
 {
+  "name": "sovereign-core",
   "dependencies": {
     "requirements": "^4.0.2"
   }

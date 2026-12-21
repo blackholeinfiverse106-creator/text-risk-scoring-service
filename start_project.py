@@ -36,7 +36,7 @@ def main():
             panel_url = "http://localhost:8000/panel"
             print(f"\n[+] Server is up! Launching Control Panel UI in your browser...")
             print(f"[*] URL: {panel_url}")
-            # Open the Sovereign Core Control Panel in the default web browser
+            # Open the SOVEREIGN CORE Control Panel in the default web browser
             webbrowser.open(panel_url)
         else:
             print("\n[-] Error: Backend server did not start in time. Check the logs above.")
@@ -46,7 +46,7 @@ def main():
         backend_process.wait()
 
     except KeyboardInterrupt:
-        print("\n[!] Shutting down Sovereign Core...")
+        print("\n[!] Shutting down SOVEREIGN CORE...")
         backend_process.terminate()
         backend_process.wait()
         print("[*] Shutdown complete.")

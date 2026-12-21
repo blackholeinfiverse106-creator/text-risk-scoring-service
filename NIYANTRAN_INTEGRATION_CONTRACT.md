@@ -1,7 +1,7 @@
 # NIYANTRAN KENDRA — SOVEREIGN CORE INTEGRATION CONTRACT
 
 **Document Type:** Canonical Integration Contract  
-**Service:** Sovereign Core (Text Risk Scoring Service)  
+**Service:** SOVEREIGN CORE<br>
 **Owner:** Rajaryan Verma  
 **Audience:** Niyantran Kendra Dashboard Team  
 **Date:** 2026-09-23  
@@ -9,11 +9,11 @@
 
 ---
 
-## 1. What Is Sovereign Core?
+## 1. What Is SOVEREIGN CORE?
 
-Sovereign Core is the BHIV text-risk evaluation runtime. It accepts proposed actions submitted by any registered BHIV/TANTRA participant, processes them through a multi-layer cryptographic governance pipeline (DGIC → Intelligence → RAJYA → Sarathi → Core → Bucket), and returns a deterministic verdict: `ALLOW`, `DENY`, or `ABSTAIN`.
+SOVEREIGN CORE is the BHIV text-risk evaluation runtime. It accepts proposed actions submitted by any registered BHIV/TANTRA participant, processes them through a multi-layer cryptographic governance pipeline (DGIC → Intelligence → RAJYA → Sarathi → Core → Bucket), and returns a deterministic verdict: `ALLOW`, `DENY`, or `ABSTAIN`.
 
-Niyantran Kendra's role is **observational only** — it reads the execution state stream that Sovereign Core emits. It has no control authority over the enforcement pipeline.
+Niyantran Kendra's role is **observational only** — it reads the execution state stream that SOVEREIGN CORE emits. It has no control authority over the enforcement pipeline.
 
 ---
 
@@ -30,7 +30,7 @@ Base URL: http://163.128.209.18:8015
 ## 3. Endpoints for Niyantran Kendra Integration
 
 ### 3.1 Health Check
-**Use this to check if Sovereign Core is alive and ready.**
+**Use this to check if SOVEREIGN CORE is alive and ready.**
 
 ```
 GET /health
@@ -48,6 +48,8 @@ GET /health
 
 ### 3.2 Live Execution Trace Stream
 **This is the primary endpoint for the dashboard. Poll this to get the canonical state of the last 50 executions.**
+
+The default response excludes offline demos. The built-in panel uses `?include_offline=true` and labels simulated runs separately.
 
 ```
 GET /api/v1/niyantran/traces
@@ -69,6 +71,10 @@ GET /api/v1/niyantran/traces
     "sarathi_status": "VALID",
     "core_status": "ALLOW",
     "bucket_persistence": true,
+    "bucket_status": "STORED",
+    "bucket_artifact_id": "892651a1-d6e9-4318-9d28-87dabeb14a61",
+    "insightflow_status": "SENT",
+    "keshav_status": "CONSUMED",
     "failure_reason": null,
     "trace_hash": "baecfe00bacf96a1b1cfa52707db79d06354f77b7b0d2d0e78d928cd647fc566"
   },
@@ -82,6 +88,10 @@ GET /api/v1/niyantran/traces
     "sarathi_status": "PENDING",
     "core_status": "PENDING",
     "bucket_persistence": false,
+    "bucket_status": "NOT_ATTEMPTED",
+    "bucket_artifact_id": null,
+    "insightflow_status": "NOT_CONFIGURED",
+    "keshav_status": "NOT_ATTEMPTED",
     "failure_reason": "DGIC snapshot rejected: DGIC_SEAL_VERIFICATION_FAILED",
     "trace_hash": "abc123..."
   }
@@ -99,10 +109,25 @@ GET /api/v1/niyantran/traces
 | `dgic_state` | `string` | DGIC epistemic assessment: `KNOWN` \| `INFERRED` \| `AMBIGUOUS` \| `UNKNOWN` |
 | `risk_score` | `float` | Risk level from `0.0` (safe) to `1.0` (critical). Null if pipeline failed early. |
 | `confidence` | `float` | Confidence of the evaluation `0.0`–`1.0` |
-| `rajya_verdict` | `string` | `EXECUTION_APPROVED` \| `DENY` \| `PENDING` (if rejected before RAJYA step) |
+| `rajya_verdict` | `string` | `EXECUTION_APPROVED` \| `REJECT` \| `PENDING` (if rejected before RAJYA step) |
 | `sarathi_status` | `string` | `VALID` \| `PENDING` (if pipeline did not reach Sarathi minting) |
 | `core_status` | `string` | `ALLOW` \| `DENY` \| `ABSTAIN` \| `PENDING` |
-| `bucket_persistence` | `boolean` | `true` if the verdict was successfully ledgered to the Bucket (MongoDB on VM). `false` on failure or early termination. |
+| `bucket_persistence` | `boolean` | True only after a matching read-back for new writes. |
+| `bucket_delivery_id` | `string \| null` | Stable artifact UUID for delivery tracking, including pending writes. |
+| `bucket_error` | `string \| null` | Last delivery failure, independent of the Core outcome. |
+| `bucket_delivery_stage` | `string` | When available, `append`, `check`, `verify`, `blocked` or `stored`. |
+| `bucket_active` | `boolean` | Whether a worker currently holds this delivery. |
+| `bucket_retry_at` | `number \| null` | Earliest retry time in Unix seconds, absent during delivery. |
+| `bucket_attempts` | `integer` | Number of delivery rounds when available. |
+| `bucket_status` | `string` | `STORED`, `PENDING`, `UNCONFIRMED` or `NOT_ATTEMPTED`. Pending live demos have no confirmed receipt yet. A timeout can leave a write unconfirmed even when the task completed. |
+| `run_mode` | `string` | `GATEWAY`, `OFFLINE_DEMO` or `SIMULATED_CORE_LIVE_BUCKET`. The latter records a simulated execution in the deployed Bucket. |
+| `recorded_at` | `string` | UTC time when the gateway recorded the trace. |
+| `bucket_hash` | `string \| null` | Confirmed artifact hash, when available. |
+| `bucket_parent_hash` | `string \| null` | Previous hash. Null for the first stored artifact or when storage is unconfirmed. |
+| `bucket_artifact_id` | `string \| null` | Unique identifier of a confirmed Bucket record. |
+| `keshav_status` | `string` | `CONSUMED`, `MISMATCH`, `UNAVAILABLE` or `NOT_ATTEMPTED`. A consumed result also supplies `keshav_severity`. |
+| `insightflow_decision_id` | `string` | Correlation UUID for the InsightFlow event. Check delivery status separately. |
+| `insightflow_status` | `string` | `SENT`, `UNCONFIRMED`, `NOT_CONFIGURED`, `INCOMPLETE_CONFIG`, `ACCESS_DENIED` or `NOT_ATTEMPTED`. |
 | `failure_reason` | `string \| null` | Structured error string on failure. `null` on `ALLOW`. |
 | `trace_hash` | `string` | SHA-256 hash of the full execution state. Use for replay verification. |
 
@@ -172,7 +197,7 @@ IN_PROGRESS → COMPLETED (ALLOW / DENY / ABSTAIN)
 
 ## 6. Integrating Into Your Dashboard
 
-Since Sovereign Core is not pushing events (it is a request-response service), Niyantran Kendra must **poll** the trace stream.
+Since SOVEREIGN CORE is not pushing events (it is a request-response service), Niyantran Kendra must **poll** the trace stream.
 
 **Recommended integration pattern:**
 ```javascript
@@ -210,6 +235,6 @@ setInterval(async () => {
 
 | Role | Owner |
 |---|---|
-| Sovereign Core Owner | Rajaryan Verma |
+| SOVEREIGN CORE Owner | Rajaryan Verma |
 | Bucket Ledger VM | Shared VM (163.128.209.18) |
 | Niyantran Kendra | Dashboard Team |

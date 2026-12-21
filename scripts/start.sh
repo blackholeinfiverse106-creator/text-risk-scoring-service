@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-# BHIV Rajya Enforcement Gateway — Startup Script
+# SOVEREIGN CORE — Startup Script
 # Deterministic enforcement service launcher with signal trapping
 # ============================================================
 
@@ -12,7 +12,7 @@ WORKERS="${WORKERS:-${GATEWAY_WORKERS:-1}}"
 LOG_LEVEL="${LOG_LEVEL:-info}"
 
 echo "============================================================"
-echo "  🚀 BHIV Rajya Enforcement Gateway Starting"
+echo "  🚀 SOVEREIGN CORE Starting"
 echo "  Host:     ${HOST}"
 echo "  Port:     ${PORT}"
 echo "  Workers:  ${WORKERS}"

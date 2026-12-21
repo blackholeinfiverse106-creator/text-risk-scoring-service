@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sovereign Core - Control Panel</title>
+    <title>SOVEREIGN CORE - Control Panel</title>
     <style>
         :root {
             --bg: #0f172a;
@@ -45,8 +45,11 @@
         }
         .grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            grid-template-columns: minmax(0, 1fr);
             gap: 1.5rem;
+        }
+        @media (min-width: 1380px) {
+            .grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
         }
         .card {
             background: var(--surface);
@@ -58,6 +61,7 @@
         .card h2 { font-size: 1.125rem; margin-bottom: 1rem; color: var(--text-muted); }
         .table-container {
             overflow-x: auto;
+            max-height: 60vh;
         }
         table {
             width: 100%;
@@ -69,7 +73,7 @@
             padding: 0.75rem 1rem;
             border-bottom: 1px solid var(--border);
         }
-        th { color: var(--text-muted); font-weight: 600; }
+        th { color: var(--text-muted); font-weight: 600; position: sticky; top: 0; background: var(--surface); }
         tr:last-child td { border-bottom: none; }
         
         .badge {
@@ -87,6 +91,7 @@
             padding: 1rem;
             border-radius: 0.5rem;
             overflow-x: auto;
+            max-height: 60vh;
             color: #a5b4fc;
             font-size: 0.875rem;
         }
@@ -96,7 +101,7 @@
 
     <div class="header">
         <div>
-            <h1>Sovereign Core Control Panel</h1>
+            <h1>SOVEREIGN CORE Control Panel</h1>
             <div style="color: var(--text-muted); margin-top: 0.5rem;">Independent Observational Boundary • No Execution Authority</div>
         </div>
         <div class="status-badge" id="health-status">Checking Health...</div>
@@ -110,14 +115,17 @@
                     <thead>
                         <tr>
                             <th>Execution ID</th>
+                            <th>Recorded (IST)</th>
                             <th>Status</th>
                             <th>RAJYA Verdict</th>
                             <th>Risk</th>
+                            <th>KESHAV</th>
                             <th>Bucket Ledger</th>
+                            <th>InsightFlow</th>
                         </tr>
                     </thead>
                     <tbody id="trace-list">
-                        <tr><td colspan="5" style="text-align: center; color: var(--text-muted);">Waiting for traces...</td></tr>
+                        <tr><td colspan="8" style="text-align: center; color: var(--text-muted);">Waiting for traces...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -130,6 +138,14 @@
 
     <script>
         let currentTraces = [];
+        let selectedExecution = null;
+        const recordedTime = new Intl.DateTimeFormat('en-IN', {
+            timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit',
+            hourCycle: 'h23'
+        });
+        const recordedDate = new Intl.DateTimeFormat('en-IN', {
+            timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric'
+        });
 
         async function fetchHealth() {
             try {
@@ -155,11 +171,15 @@
 
         async function fetchTraces() {
             try {
-                const res = await fetch('/api/v1/niyantran/traces');
+                const res = await fetch('/api/v1/niyantran/traces?include_offline=true', {cache: 'no-store'});
+                if (!res.ok) throw new Error('Could not refresh traces');
                 const traces = await res.json();
                 currentTraces = traces;
                 renderTraces();
+                const active = traces.findIndex(t => t.execution_id === selectedExecution);
+                if (active >= 0) showDetails(active);
             } catch (err) {
+                document.getElementById('trace-list').textContent = 'Trace history unavailable';
                 console.error("Failed to fetch traces", err);
             }
         }
@@ -167,7 +187,7 @@
         function renderTraces() {
             const tbody = document.getElementById('trace-list');
             if (currentTraces.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-muted);">No executions found.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: var(--text-muted);">No executions found.</td></tr>';
                 return;
             }
             
@@ -177,23 +197,88 @@
                 tr.style.cursor = 'pointer';
                 tr.onclick = () => showDetails(idx);
                 
-                const rajyaClass = trace.rajya_verdict === 'EXECUTION_APPROVED' ? 'allow' : 
-                                   (trace.rajya_verdict === 'DENY' ? 'deny' : 'abstain');
-                const statusClass = trace.execution_status === 'COMPLETED' ? 'allow' : 'deny';
-
-                tr.innerHTML = `
-                    <td style="font-family: monospace;">${trace.execution_id.substring(0, 14)}...</td>
-                    <td><span class="badge ${statusClass}">${trace.execution_status || 'UNKNOWN'}</span></td>
-                    <td><span class="badge ${rajyaClass}">${trace.rajya_verdict || 'N/A'}</span></td>
-                    <td>${trace.risk_score !== undefined ? trace.risk_score.toFixed(2) : '-'}</td>
-                    <td>${trace.bucket_persistence ? '✅ Logged' : '❌ Failed'}</td>
-                `;
+                const addCell = (text, badge) => {
+                    const cell = tr.insertCell();
+                    const label = document.createElement('span');
+                    label.textContent = text;
+                    if (badge) label.className = 'badge ' + badge;
+                    cell.appendChild(label);
+                    return cell;
+                };
+                const stored = trace.bucket_status === 'STORED' && trace.bucket_persistence === true;
+                const skipped = trace.bucket_status === 'NOT_ATTEMPTED';
+                const offline = trace.run_mode === 'OFFLINE_DEMO';
+                const liveDemo = trace.run_mode === 'SIMULATED_CORE_LIVE_BUCKET';
+                const identity = addCell(trace.execution_id, offline || liveDemo ? 'abstain' : '');
+                if (offline || liveDemo) {
+                    const tag = document.createElement('div');
+                    tag.textContent = offline ? 'Offline demo' : 'Simulated Core';
+                    tag.style.color = 'var(--warning)';
+                    identity.appendChild(tag);
+                }
+                const timestamp = Date.parse(trace.recorded_at);
+                if (Number.isFinite(timestamp)) {
+                    const timing = addCell(recordedTime.format(timestamp));
+                    timing.style.cssText = 'white-space:nowrap;font-variant-numeric:tabular-nums';
+                    timing.title = trace.recorded_at;
+                    const date = document.createElement('div');
+                    date.textContent = recordedDate.format(timestamp);
+                    date.style.cssText = 'color:var(--text-muted);font-size:12px;margin-top:4px';
+                    timing.appendChild(date);
+                } else {
+                    addCell('—');
+                }
+                const status = addCell(trace.execution_status || 'UNKNOWN', trace.execution_status === 'COMPLETED' ? 'allow' : 'deny');
+                addCell(trace.rajya_verdict || 'N/A', trace.rajya_verdict === 'EXECUTION_APPROVED' ? 'allow' :
+                    trace.rajya_verdict === 'REJECT' ? 'deny' : 'abstain');
+                addCell(Number.isFinite(trace.risk_score) ? trace.risk_score.toFixed(2) : '—');
+                addCell(trace.keshav_status || 'UNKNOWN');
+                const stage = trace.bucket_delivery_stage;
+                const pending = !stored && !skipped && ['append', 'check', 'verify'].includes(stage);
+                let label = skipped ? 'Not attempted' : 'Unconfirmed';
+                if (stored) label = offline ? 'Stored locally' : liveDemo ? 'Stored in live Bucket' : 'Stored';
+                if (pending) {
+                    if (trace.bucket_active) {
+                        label = stage === 'verify' ? 'Verifying' : stage === 'check' ? 'Sending / checking' : 'Fetching parent';
+                    } else {
+                        label = trace.bucket_attempts ? 'Retry queued' : 'Queued';
+                    }
+                }
+                const storage = addCell(label, stored ? 'allow' : skipped || pending ? 'abstain' : 'deny');
+                if (!stored && !skipped) {
+                    const info = document.createElement('div');
+                    const details = [];
+                    if (stage === 'blocked') details.push('Review required');
+                    if (trace.bucket_attempts) details.push('Round ' + trace.bucket_attempts);
+                    if (pending && trace.bucket_retry_at && trace.bucket_attempts) {
+                        const wait = Math.ceil(trace.bucket_retry_at - Date.now() / 1000);
+                        details.push(wait > 0 ? 'Retry in ' + wait + 's' : 'Waiting for worker');
+                    }
+                    if (trace.bucket_error) details.push(trace.bucket_error.includes('stale parent') ?
+                        'Ledger changed before write' : trace.bucket_error);
+                    info.textContent = details.join(' · ');
+                    info.style.cssText = 'font-size:12px;margin-top:5px;color:var(--warning);min-width:165px';
+                    storage.appendChild(info);
+                }
+                if (trace.failure_reason) {
+                    const reason = document.createElement('div');
+                    reason.textContent = trace.failure_reason;
+                    reason.style.cssText = 'font-size:12px;margin-top:5px;max-width:230px;overflow-wrap:anywhere';
+                    status.appendChild(reason);
+                }
+                const flow = trace.insightflow_status || 'UNKNOWN';
+                const flowCell = addCell(flow, flow === 'SENT' ? 'allow' :
+                    flow === 'ACCESS_DENIED' || flow === 'UNCONFIRMED' ? 'deny' : 'abstain');
+                if (flow === 'ACCESS_DENIED') {
+                    flowCell.title = 'Check the InsightFlow ingestion token and any configured Bridge permission.';
+                }
                 tbody.appendChild(tr);
             });
         }
 
         function showDetails(idx) {
             const trace = currentTraces[idx];
+            selectedExecution = trace.execution_id;
             document.getElementById('trace-details').textContent = JSON.stringify(trace, null, 2);
         }
 

@@ -3,7 +3,7 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
-from app.layer5_bucket import write_execution_record, _CURRENT_PARENT_HASH
+from app.layer5_bucket import write_execution_record, BUCKET_SERVICE_URL
 
 # Configure clean, readable terminal logging
 logging.basicConfig(
@@ -16,7 +16,7 @@ def main():
     print("=" * 80)
     print(" [*] SOVEREIGN CORE: LIVE BUCKET SERVICE STORAGE PROOF DEMONSTRATION")
     print("=" * 80)
-    print("Target Bucket URL: http://163.128.209.18:8012/bucket/artifact")
+    print(f"Target Bucket URL: {BUCKET_SERVICE_URL}/bucket/artifact")
     print("Source Module ID : text_risk_scoring_service")
     print("Storage Type     : append_only (with parent_hash cryptographic chaining)")
     print("=" * 80)
@@ -73,14 +73,14 @@ def main():
         print("[+] [SUCCESS] Execution #2 successfully chained and written to MongoDB!")
         print("-" * 60)
         print(f" * Stored Artifact ID : {result_2['artifact_id']}")
-        print(f" * Chained Parent Hash: {result_2.get('parent_hash')} (Matches Call #1 hash!)")
+        print(f" * Chained Parent Hash: {result_2.get('parent_hash')}")
         print(f" * Returned New Hash  : {result_2.get('hash')}")
         print("-" * 60)
     else:
         print("[-] [FAILED] Could not record execution #2 to bucket.")
         return
 
-    print("\n[COMPLETE] Cryptographic chain successfully verified on live MongoDB!")
+    print("\n[COMPLETE] Both writes returned receipts.")
     print("=" * 80)
 
 if __name__ == "__main__":

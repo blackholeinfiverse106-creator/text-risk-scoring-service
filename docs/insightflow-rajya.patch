@@ -1,0 +1,25 @@
+--- a/insight-flow/main.py
++++ b/insight-flow/main.py
+@@ -1,3 +1,4 @@
++from hmac import compare_digest
+ from fastapi import FastAPI, Header, HTTPException
+ from pydantic import BaseModel
+ import json
+@@ -23,7 +24,16 @@
+ 
+ @app.post("/telemetry/ingest")
+ async def ingest_telemetry(event: TelemetryEvent, x_insight_token: str = Header(None)):
+-    if x_insight_token != INGESTION_TOKEN:
++    # Use only explicitly provisioned secrets. The Bridge and RAJYA can rotate independently.
++    bridge_token = os.environ.get("INGESTION_TOKEN")
++    rajya_token = os.environ.get("RAJYA_INGESTION_TOKEN")
++    rajya_client = os.environ.get("RAJYA_CLIENT_ID", "text_risk_scoring_service")
++
++    def matches(secret):
++        return bool(secret and secret.strip() and x_insight_token and
++                    compare_digest(x_insight_token.encode(), secret.encode()))
++
++    if not (matches(bridge_token) or (event.client_id == rajya_client and matches(rajya_token))):
+         raise HTTPException(status_code=403, detail="Forbidden: Invalid Ingestion Token")
+     
+     # Log to console

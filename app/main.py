@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from app.schemas import InputSchema, OutputSchema, DGICIngestRequest, AggregateRequest, RajyaValidationRequest
@@ -21,13 +21,14 @@ from fastapi import HTTPException
 from pydantic import BaseModel as _CoreBaseModel
 from typing import Optional
 from app.jwt_auth import mint_bridge_jwt, get_jwks
+from app.bucket_outbox import lifespan
 
 
 # Initialize JSON logging
 setup_json_logging()
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="BHIV Enforcement Gateway")
+app = FastAPI(title="SOVEREIGN CORE", lifespan=lifespan)
 
 # CORS middleware - must be added before routes
 app.add_middleware(
@@ -267,17 +268,19 @@ def sutradhara_invoke(payload: SutradharaInvokeRequest):
 # Bucket Ledger + Replay Verification Endpoints
 # ============================================================
 
-from app.layer5_bucket import get_bucket_entries, get_bucket_entry
+from app.layer5_bucket import BucketReadError, get_bucket_entries
 from app.layer5_bucket import verify_by_trace_hash, verify_all, ReplayResult
 from dataclasses import asdict as _asdict
 
+@app.exception_handler(BucketReadError)
+async def bucket_read_error(request, exc):
+    return JSONResponse(status_code=502, content={"error": "Bucket listing unavailable"})
+
+
 @app.get("/api/v1/bucket/entries")
-def bucket_list_entries():
-    """List all enforcement bucket entries."""
-    entries = get_bucket_entries()
-    # Support pagination dict or direct list list
-    items = entries.get("items", []) if isinstance(entries, dict) else entries
-    return items
+def bucket_list_entries(limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
+    return get_bucket_entries(limit=limit, offset=offset)
+
 
 @app.post("/api/v1/bucket/replay/{trace_hash}")
 def bucket_replay_entry(trace_hash: str):
@@ -291,9 +294,9 @@ def bucket_replay_entry(trace_hash: str):
     return _asdict(result)
 
 @app.post("/api/v1/bucket/replay_all")
-def bucket_replay_all():
-    """Replay-verify ALL bucket entries."""
-    results = verify_all()
+def bucket_replay_all(limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
+    """Replay gateway records from the requested page of the shared Bucket."""
+    results = verify_all(limit=limit, offset=offset)
     return {
         "total": len(results),
         "passed": sum(1 for r in results if r.match),
@@ -316,7 +319,6 @@ from app.layer1_sarathi import (
     validate_enforcement_token,
     SarathiHardBlockError
 )
-from fastapi import Query
 
 class SarathiTokenInput(_CoreBaseModel):
     execution_id: str
@@ -389,8 +391,8 @@ from fastapi.responses import HTMLResponse
 from app.niyantran_streamer import get_recent_traces
 
 @app.get("/api/v1/niyantran/traces")
-def niyantran_traces():
-    return get_recent_traces()
+def niyantran_traces(include_offline: bool = False):
+    return get_recent_traces(include_offline=include_offline)
 
 @app.get("/panel", response_class=HTMLResponse)
 def control_panel():

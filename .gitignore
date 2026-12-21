@@ -1,5 +1,5 @@
 # ============================================================
-# BHIV Enforcement Gateway — .gitignore
+# SOVEREIGN CORE — .gitignore
 # ============================================================
 
 # Environments
@@ -55,3 +55,5 @@ replay-test-logs/
 
 # Generated reports
 formal_determinism_proof.log
+.rajya-data/
+.rajya/

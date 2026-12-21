@@ -1,4 +1,6 @@
-# Text Risk Scoring Service
+# SOVEREIGN CORE
+
+See the [gateway integration guide](docs/end_to_end_pipeline.md) for the current KESHAV, Insight and Bucket contracts, [service configuration](.env.example), and dashboard status meanings.
 
 [![Python](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.104+-green.svg)](https://fastapi.tiangolo.com/)
@@ -21,6 +23,8 @@ A **deterministic, contract-sealed** text risk scoring API. Scores text content 
 ---
 
 ## Quick Start
+
+For a simulated task with a real write to the deployed Bucket, run `python demo_pipeline.py --live-bucket`. See the [demo modes](docs/end_to_end_pipeline.md#run-the-demo) before running against shared services.
 
 ```bash
 # Clone and install
@@ -217,7 +221,7 @@ Full integration guide: see [`SYSTEM_INTEGRATION_GUIDE.md`](SYSTEM_INTEGRATION_G
 
 ---
 
-## Enforcement Gate Compliance (Sovereign Core Law)
+## Enforcement Gate Compliance (SOVEREIGN CORE Law)
 
 The Enforcement Gate (`layer4_enforcement.py`) is a **pure, zero-intelligence gate**:
 

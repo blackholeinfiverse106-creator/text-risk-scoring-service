@@ -1,4 +1,4 @@
-# Text Risk Scoring Service: COMPLETE RUN GUIDE
+# SOVEREIGN CORE: COMPLETE RUN GUIDE
 
 This guide details how to install, run, verify, and integrate the service.
 

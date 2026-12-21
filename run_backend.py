@@ -1,22 +1,24 @@
+"""Launch the demo gateway, preserving deployment and local service overrides."""
 import os
+import sys
 import subprocess
 
-# Live Real-Time Deployed Environment Variables for Demo
-os.environ["BUCKET_SERVICE_URL"] = "http://163.128.209.18:8012"
-os.environ["DGIC_SERVICE_URL"] = "https://dgic-3lah.onrender.com"
-os.environ["INSIGHTBRIDGE_URL"] = "https://bhiv-6.onrender.com"
-os.environ["CORE_SERVICE_URL"] = "http://163.128.209.18:8004"
-os.environ["CET_SERVICE_URL"] = "https://sl-validator-cet.onrender.com"
-os.environ["KESHAV_SERVICE_URL"] = "https://keshav-cia7.onrender.com"
+from app.layer2_5_keshav_client import KESHAV_SERVICE_URL
+from app.layer5_bucket import BUCKET_SERVICE_URL
 
-print("=======================================================================")
-print("[*] BOOTING SUTRADHARA CONTROL PLANE (LIVE DEMO MODE)")
-print(f" Attached to Live Bucket       : {os.environ['BUCKET_SERVICE_URL']}")
-print(f" Attached to Live DGIC         : {os.environ['DGIC_SERVICE_URL']}")
-print(f" Attached to Live InsightBridge: {os.environ['INSIGHTBRIDGE_URL']}")
-print(f" Attached to Live Core Engine  : {os.environ['CORE_SERVICE_URL']}")
-print(f" Attached to Live CET Validator: {os.environ['CET_SERVICE_URL']}")
-print(f" Attached to Live KESHAV Analytics: {os.environ['KESHAV_SERVICE_URL']}")
-print("=======================================================================\n")
 
-subprocess.run(["venv\\Scripts\\python.exe", "-m", "uvicorn", "app.main:app", "--port", "8000"])
+def main():
+    defaults = {
+        "BUCKET_SERVICE_URL": BUCKET_SERVICE_URL,
+        "DGIC_SERVICE_URL": "https://dgic-3lah.onrender.com",
+        "CORE_SERVICE_URL": "http://163.128.209.18:8004",
+        "CET_SERVICE_URL": "https://sl-validator-cet.onrender.com",
+        "KESHAV_SERVICE_URL": KESHAV_SERVICE_URL,
+    }
+    for name, url in defaults.items():
+        os.environ.setdefault(name, url)
+    subprocess.run([sys.executable, "-m", "uvicorn", "app.main:app", "--port", "8000"], check=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -1005,15 +1005,13 @@ class InsightBridgeTelemetryEvent:
 
 @dataclass(frozen=True)
 class EmittedEnforcementTelemetry:
-    """
-    Sovereign-compliant, guaranteed telemetry for Core enforcement outcomes.
-    Prevents silent execution by broadcasting the decision trace.
-    """
+    """Local decision event and the result of the InsightFlow delivery attempt."""
     execution_id: str
     enforcement_decision: str
     risk_score: float
     confidence: float
     trace_hash: str
+    delivery_status: str = "NOT_ATTEMPTED"
 
 
 # ============================================================
@@ -1085,61 +1083,14 @@ def emit_enforcement_telemetry(
     confidence: float,
     trace_hash: str,
 ) -> EmittedEnforcementTelemetry:
-    """
-    Phase 5: Emit the final enforcement decision telemetry to InsightBridge.
-    This guarantees NO SILENT EXECUTION. Every terminal decision is broadcast.
-    """
-    telemetry = EmittedEnforcementTelemetry(
-        execution_id=execution_id,
-        enforcement_decision=enforcement_decision,
-        risk_score=risk_score,
-        confidence=confidence,
-        trace_hash=trace_hash,
+    from app.insight_client import send_telemetry
+
+    status = send_telemetry(execution_id, enforcement_decision, risk_score, confidence, trace_hash)
+    logger.info("InsightFlow delivery for %s: %s", execution_id, status,
+                extra={"event_type": "insightbridge_enforcement_emission"})
+    return EmittedEnforcementTelemetry(
+        execution_id, enforcement_decision, risk_score, confidence, trace_hash, status
     )
-
-    logger.info(
-        "InsightBridge enforcement decision telemetry emitted",
-        extra={
-            "event_type": "insightbridge_enforcement_emission",
-            "telemetry": asdict(telemetry),
-        },
-    )
-
-    # LIVE EXTERNAL INTEGRATION: Broadcast to InsightBridge Registry
-    import requests
-    import os
-    import uuid
-
-    insightbridge_url = os.environ.get("INSIGHTBRIDGE_URL", "https://bhiv-6.onrender.com")
-    endpoint = f"{insightbridge_url}/api/v1/flow/events"
-    
-    # Generate a deterministic W3C traceparent for the execution_id (UUID -> hex string)
-    # W3C Trace Context Format: 00-{trace-id (32 chars)}-{span-id (16 chars)}-01
-    trace_id = execution_id.replace('-', '')
-    if len(trace_id) < 32:
-        trace_id = trace_id.ljust(32, '0')
-    span_id = uuid.uuid4().hex[:16]
-    traceparent = f"00-{trace_id}-{span_id}-01"
-
-    headers = {
-        "X-API-Key": "vijay_insightflow_10c5cbe7831071d120a52db97695fdb6",
-        "Content-Type": "application/json",
-        "traceparent": traceparent
-    }
-    
-    payload = asdict(telemetry)
-    payload["registry_id"] = "BHIV-DS-GOVERNANCE-CONTRADICTION-AUDITS-001"
-    
-    try:
-        response = requests.post(endpoint, json=payload, headers=headers, timeout=5)
-        if response.status_code == 200:
-            logger.info(f"InsightBridge POST Success | execution_id={execution_id} | response={response.text}")
-        else:
-            logger.warning(f"InsightBridge POST Failed | status={response.status_code} | response={response.text}")
-    except Exception as e:
-        logger.error(f"InsightBridge Connection Error: {str(e)}")
-
-    return telemetry
 
 
 # ==============================================================================

@@ -12,14 +12,21 @@ ALL persistence is external. This module contains:
 Authority Boundary:
   - This module ONLY adapts formatting and handles the network border.
   - Failures fail-open (log error, allow execution) as per architecture policy.
-  - NO local storage. All data lives in the external Bucket service.
+  - Pending deliveries are spooled until the remote artifact is verified.
 """
 
 
 import hashlib
+import sqlite3
+import time
+import random
+from app import bucket_outbox as outbox
 import json
 import logging
 import os
+import re
+from uuid import uuid4
+from urllib.parse import quote
 import requests
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -28,46 +35,56 @@ from typing import Optional, Dict, Any, List
 logger = logging.getLogger(__name__)
 
 # External service configuration
-BUCKET_SERVICE_URL = os.environ.get("BUCKET_SERVICE_URL", "http://163.128.209.18:8012")
+DEPLOYED_BUCKET_URL = "http://163.128.209.18:8012"
+BUCKET_SERVICE_URL = os.environ.get("BUCKET_SERVICE_URL", DEPLOYED_BUCKET_URL)
 
-# Chained parent hash for append-only log storage (starts as None / null)
-_CURRENT_PARENT_HASH: Optional[str] = None
-
-
-def _sync_latest_parent_hash() -> Optional[str]:
-    """Fetch the latest chained hash from the external Bucket server if starting up or resyncing."""
-    global _CURRENT_PARENT_HASH
-    try:
-        url = f"{BUCKET_SERVICE_URL.rstrip('/')}/bucket/latest-hash"
-        res = requests.get(url, timeout=5.0)
-        if res.status_code == 200:
-            last_hash = res.json().get("last_hash")
-            if last_hash:
-                _CURRENT_PARENT_HASH = last_hash
-                logger.info(f"Synced latest parent_hash from Bucket server: {_CURRENT_PARENT_HASH}")
-    except Exception as e:
-        logger.warning(f"Could not sync latest hash from Bucket server: {e}")
-    return _CURRENT_PARENT_HASH
+class BucketReadError(RuntimeError):
+    """Bucket could not provide a usable page."""
 
 
-# ============================================================
-# Hash Computation
-# ============================================================
+def _latest_parent(session: requests.Session) -> Optional[str]:
+    base = BUCKET_SERVICE_URL.rstrip("/")
+    response = session.get(f"{base}/bucket/chain-state", timeout=30.0, allow_redirects=False)
+    if response.status_code == 404:
+        response = session.get(f"{base}/bucket/latest-hash", timeout=30.0, allow_redirects=False)
+    response.raise_for_status()
+    head = response.json()
+    if isinstance(head, dict):
+        head = head.get("chain_state", head)
+    if not isinstance(head, dict) or "last_hash" not in head:
+        raise ValueError("Missing Bucket chain head")
+    parent = head["last_hash"]
+    if parent is None and head.get("artifact_count", 0) == 0:
+        return None
+    if not isinstance(parent, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", parent):
+        raise ValueError("Invalid Bucket chain head")
+    return parent
+
 
 def compute_artifact_hash(artifact_dict: Dict[str, Any]) -> str:
-    """
-    Compute deterministic SHA-256 hash required by the external
-    Bucket service envelope specification.
-    """
-    # Create copy without artifact_hash to avoid circular hashing
-    proof_input = {k: v for k, v in artifact_dict.items() if k != "artifact_hash"}
+    """Local replay checksum, excluding both names for the server receipt."""
+    proof_input = {k: v for k, v in artifact_dict.items() if k not in {"hash", "artifact_hash"}}
     raw = json.dumps(proof_input, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-# ============================================================
-# write_execution_record — Canonical Write API (Phase 4)
-# ============================================================
+def _confirmed_artifact(artifact: dict, receipt: dict) -> dict:
+    if receipt.get("artifact_id", artifact["artifact_id"]) != artifact["artifact_id"]:
+        raise ValueError("Unexpected receipt ID")
+    if (receipt.get("error") or receipt.get("success") is False or receipt.get("stored") is False
+            or receipt.get("valid") is False or receipt.get("ok") is False):
+        raise ValueError("Bucket declined the write")
+    status = str(receipt.get("status", "")).lower()
+    if status and status not in {"success", "ok", "stored", "created", "appended", "persisted"}:
+        raise ValueError("Unconfirmed Bucket status")
+    digest = receipt.get("hash") or receipt.get("artifact_hash")
+    if digest is not None:
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+            raise ValueError("Invalid receipt hash")
+        return {**artifact, "artifact_hash": digest, "hash": digest}
+
+    return artifact
+
 
 def write_execution_record(
     execution_id: str,
@@ -78,118 +95,183 @@ def write_execution_record(
     request_payload: Optional[Dict[str, Any]] = None,
     dgic_snapshot: Optional[Dict[str, Any]] = None,
     failure_reason: Optional[str] = None,
+    delivery: Optional[dict] = None,
 ) -> Optional[Dict[str, Any]]:
-    """
-    Submit an execution record to the external Bucket service.
-
-    This is the ONLY write path. No local storage.
-    Fails open: catches all exceptions, logs them, returns None.
-
-    Returns the artifact dict on success, None on failure.
-    """
-    timestamp_utc = datetime.now(timezone.utc).isoformat()
-
-    global _CURRENT_PARENT_HASH
-    if _CURRENT_PARENT_HASH is None:
-        _sync_latest_parent_hash()
-
-    execution_payload = {
-        "execution_id": execution_id,
-        "request_payload": request_payload or {},
-        "dgic_snapshot": dgic_snapshot or {},
-        "decision": decision,
-        "risk_score": risk_score,
-        "confidence": confidence,
-        "failure_reason": failure_reason,
-        "trace_hash": trace_hash,
-        "stage": "enforcement_gate",
-        "pipeline": "SOVEREIGN_CORE",
-    }
-
+    """Return a confirmed record, or None without changing the execution verdict."""
     artifact = {
-        "artifact_id": execution_id,
-        "trace_id": trace_hash if trace_hash else execution_id,
-        "timestamp_utc": timestamp_utc,
+        "artifact_id": str(uuid4()),
+        "trace_id": trace_hash or execution_id,
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
         "schema_version": "1.0.0",
         "source_module_id": "text_risk_scoring_service",
-        "artifact_type": "truth_event",
-        "parent_hash": _CURRENT_PARENT_HASH,
-        "payload": execution_payload,
+        "artifact_type": "event_records",
+        "payload": {
+            "execution_id": execution_id,
+            "request_payload": request_payload or {},
+            "dgic_snapshot": dgic_snapshot or {},
+            "decision": decision,
+            "risk_score": risk_score,
+            "confidence": confidence,
+            "failure_reason": failure_reason,
+            "trace_hash": trace_hash,
+            "stage": "enforcement_gate",
+            "pipeline": "SOVEREIGN_CORE",
+        },
     }
+    if os.getenv("RAJYA_LIVE_BUCKET_DEMO") == "1":
+        artifact["payload"]["run_mode"] = "SIMULATED_CORE_LIVE_BUCKET"
+        artifact["payload"]["simulated_services"] = ["Core", "KESHAV", "CET"]
+    return submit_artifact(artifact, delivery)
 
-    # Note: Top-level 'artifact_hash' is excluded from the POST payload to obey strict external schema rules.
-    # The external server computes and returns its own canonical hash for chaining.
 
-    target_url = f"{BUCKET_SERVICE_URL.rstrip('/')}/bucket/artifact"
-
+def submit_artifact(artifact, delivery=None):
+    if delivery is None:
+        delivery = {}
     try:
-        logger.info(
-            f"Dispatching artifact to external bucket | execution_id={execution_id} | parent_hash={_CURRENT_PARENT_HASH}",
-            extra={
-                "event_type": "bucket_dispatch_start",
-                "execution_id": execution_id,
-                "target_url": target_url,
-                "parent_hash": _CURRENT_PARENT_HASH,
-            },
-        )
-        response = requests.post(
-            target_url,
-            json=artifact,
-            headers={"Content-Type": "application/json"},
-            timeout=30.0,
-        )
-        
-        # If another concurrent execution advanced the append-only chain, resync parent_hash and retry once
-        if response.status_code == 400 and "Invalid parent_hash" in response.text:
-            logger.info("Parent hash mismatch detected on deployed server; resyncing latest chain hash and retrying...")
-            _sync_latest_parent_hash()
-            artifact["parent_hash"] = _CURRENT_PARENT_HASH
-            response = requests.post(
-                target_url,
-                json=artifact,
-                headers={"Content-Type": "application/json"},
-                timeout=30.0,
-            )
-
-        response.raise_for_status()
-
-        resp_data = response.json() if response.text else {}
-        new_hash = resp_data.get("hash") or resp_data.get("artifact_hash") if isinstance(resp_data, dict) else None
-        if new_hash:
-            _CURRENT_PARENT_HASH = new_hash
-            logger.info(
-                f"Chained new parent_hash for subsequent executions: {_CURRENT_PARENT_HASH}",
-                extra={"event_type": "bucket_parent_hash_updated", "parent_hash": _CURRENT_PARENT_HASH}
-            )
-
-        logger.info(
-            f"Artifact successfully stored in external bucket | execution_id={execution_id}",
-            extra={
-                "event_type": "bucket_dispatch_success",
-                "execution_id": execution_id,
-                "response": resp_data,
-            },
-        )
-        # Include returned server hash into local return object for inspection/telemetry
-        if new_hash:
-            artifact["hash"] = new_hash
-            artifact["artifact_hash"] = new_hash
-        return artifact
-
-
-    except requests.exceptions.RequestException as e:
-        # FAIL OPEN POLICY
-        logger.error(
-            f"External bucket recording failed | execution_id={execution_id} | error={str(e)}",
-            exc_info=True,
-            extra={
-                "event_type": "bucket_dispatch_failed",
-                "execution_id": execution_id,
-                "target_url": target_url,
-                "error": str(e),
-            },
-        )
+        if os.getenv("RAJYA_OFFLINE_DEMO") == "1":
+            job = dict(artifact=artifact, target=BUCKET_SERVICE_URL, id=artifact["artifact_id"],
+                       stage="append", attempts=1, receipt={}, offline=True)
+        else:
+            background = (os.getenv("RAJYA_LIVE_BUCKET_DEMO") == "1"
+                          and outbox.worker_ready(BUCKET_SERVICE_URL))
+            outbox.enqueue(artifact, BUCKET_SERVICE_URL, background=background)
+            delivery["bucket_delivery_id"] = artifact["artifact_id"]
+            if background:
+                delivery["bucket_status"] = "PENDING"
+                return None
+            job = outbox.claim(BUCKET_SERVICE_URL, artifact["artifact_id"])
+            if not job:
+                delivery["bucket_error"] = "Delivery already claimed by the retry worker"
+                return None
+        return _deliver(job, delivery)
+    except (OSError, sqlite3.Error, RuntimeError, ValueError, TypeError) as exc:
+        delivery["bucket_error"] = f"Delivery queue unavailable ({type(exc).__name__})"
+        logger.exception("Bucket delivery unavailable for %s", artifact["artifact_id"])
         return None
+
+
+def process_pending():
+    job = outbox.claim(BUCKET_SERVICE_URL)
+    if job:
+        return _deliver(job, {})
+
+
+class ParentConflict(ValueError):
+    pass
+
+
+class RejectedArtifact(ValueError):
+    pass
+
+
+def _lookup(session, job):
+    artifact = job["artifact"]
+    url = job["target"].rstrip("/") + "/bucket/artifact/" + quote(job["id"], safe="")
+    response = session.get(url, timeout=40, allow_redirects=False)
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    if response.status_code != 200:
+        raise ValueError("Unexpected Bucket lookup status")
+    record = response.json()
+    if isinstance(record, dict):
+        record = record.get("artifact", record)
+    if not isinstance(record, dict) or any(k not in record or record[k] != v for k, v in artifact.items()):
+        raise RejectedArtifact("Bucket returned a different record for this artifact ID")
+    digest = record.get("hash") or record.get("artifact_hash")
+    if digest and (not isinstance(digest, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", digest)):
+        raise RejectedArtifact("Invalid hash in Bucket read-back")
+    if digest and job["receipt"].get("hash") not in (None, digest):
+        raise RejectedArtifact("Bucket receipt and read-back hashes disagree")
+    if digest:
+        job["receipt"]["hash"] = digest
+    return record
+
+
+def _checkpoint(job, stage):
+    if job.get("offline"):
+        job["stage"] = stage
+    else:
+        outbox.save(job, stage)
+
+
+def _deliver(job, delivery):
+    artifact = job["artifact"]
+    url = job["target"].rstrip("/") + "/bucket/artifact"
+    step = "verify previous write"
+    try:
+        with requests.Session() as session:
+            if job["stage"] in ("check", "verify"):
+                stored = _lookup(session, job)
+                if stored:
+                    return _finish(job, stored)
+                if job["stage"] == "verify":
+                    raise ValueError("Acknowledged artifact is not yet visible by ID")
+                # A previous transport failure was followed by a definitive 404.
+                # Reuse the same UUID only after checking the original destination.
+            expected = None
+            for attempt in range(3):
+                step = "chain head"
+                _checkpoint(job, "append")
+                artifact["parent_hash"] = expected or _latest_parent(session)
+                step = "append"
+                _checkpoint(job, "check")
+                response = session.post(url, json=dict(artifact), timeout=40, allow_redirects=False)
+                conflict = response.status_code in (400, 409, 422) and "invalid parent_hash" in response.text.lower()
+                receipt = None
+                if response.status_code in (200, 201):
+                    _checkpoint(job, "verify")
+                    receipt = response.json()
+                    conflict = isinstance(receipt, dict) and "invalid parent_hash" in str(receipt.get("error","")).lower()
+                if conflict:
+                    _checkpoint(job, "append")
+                    if attempt == 2:
+                        raise ParentConflict("Shared Bucket rejected three stale parent hashes")
+                    match = re.search(r"Invalid parent_hash\. Expected: ([a-f0-9]{64})\b", response.text, re.I)
+                    expected = match.group(1) if match else None
+                    if not expected:
+                        time.sleep(random.uniform(0.1, 0.5))
+                    continue
+                if response.status_code in (400, 401, 403, 404, 405, 413, 422):
+                    raise RejectedArtifact(f"Bucket rejected append (HTTP {response.status_code})")
+                response.raise_for_status()
+                if not isinstance(receipt, dict):
+                    raise ValueError("Missing usable Bucket receipt")
+                step = "verify receipt"
+                confirmed = _confirmed_artifact(artifact, receipt)
+                job["receipt"]["hash"] = confirmed.get("hash")
+                _checkpoint(job, "verify")
+                stored = _lookup(session, job)
+                if not stored:
+                    raise ValueError("Receipt received but artifact is not yet visible by ID")
+                return _finish(job, stored)
+    except (requests.RequestException, ValueError, TypeError) as exc:
+        if job["stage"] == "check" and not isinstance(exc, RejectedArtifact):
+            try:
+                with requests.Session() as session:
+                    stored = _lookup(session, job)
+                    if stored:
+                        return _finish(job, stored)
+            except (requests.RequestException, ValueError, TypeError) as lookup_error:
+                if isinstance(lookup_error, RejectedArtifact):
+                    exc = lookup_error
+        detail = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, requests.RequestException) else type(exc).__name__
+        if getattr(exc, "response", None) is not None:
+            detail += f" HTTP {exc.response.status_code}"
+        error = f"{step}: {detail}"
+        delivery["bucket_error"] = error
+        if not job.get("offline"):
+            outbox.defer(job, error, blocked=isinstance(exc, RejectedArtifact),
+                         conflict=isinstance(exc, ParentConflict))
+        return None
+
+
+def _finish(job, record):
+    meta = job["receipt"]
+    meta.update(artifact_id=job["id"], parent_hash=record["parent_hash"])
+    if not job.get("offline"):
+        outbox.save(job, "stored")
+    return {**record, **meta, "artifact_hash": meta.get("hash")}
 
 
 # ============================================================
@@ -225,34 +307,39 @@ def write_bucket_entry(
 # API Read Methods
 # ============================================================
 
-def get_bucket_entries(limit: int = 100, offset: int = 0) -> list[Dict[str, Any]]:
-    """Fetch raw artifacts from the external Bucket service."""
-    target_url = f"{BUCKET_SERVICE_URL.rstrip('/')}/bucket/artifacts"
+def get_bucket_entries(limit: int = 100, offset: int = 0, trace_id: Optional[str] = None) -> list[dict]:
+    params = {"limit": limit, "offset": offset}
+    if trace_id:
+        params["trace_id"] = trace_id
     try:
-        response = requests.get(target_url, params={"limit": limit, "offset": offset}, timeout=5.0)
+        response = requests.get(f"{BUCKET_SERVICE_URL.rstrip('/')}/bucket/artifacts",
+                                params=params, timeout=5.0)
+        response.raise_for_status()
         data = response.json()
-        if isinstance(data, dict) and "artifacts" in data:
-            return data["artifacts"]
-        elif isinstance(data, list):
-            return data
-        return []
-    except requests.exceptions.RequestException as e:
-        logger.error(f"Failed to fetch bucket entries from {target_url}: {e}")
-        return []
+        if isinstance(data, dict):
+            data = data.get("artifacts", data.get("items"))
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+            raise ValueError("Malformed Bucket page")
+        return data
+    except (requests.RequestException, ValueError) as exc:
+        raise BucketReadError("Bucket listing unavailable") from exc
 
 
-def get_bucket_entry(artifact_id: str) -> Optional[Dict[str, Any]]:
-    """Fetch a specific artifact from the external Bucket service by its ID."""
-    target_url = f"{BUCKET_SERVICE_URL.rstrip('/')}/bucket/artifact/{artifact_id}"
+def get_bucket_entry(artifact_id: str, *, timeout: float = 3.0) -> Optional[dict]:
+    url = f"{BUCKET_SERVICE_URL.rstrip('/')}/bucket/artifact/{quote(artifact_id, safe='')}"
     try:
-        response = requests.get(target_url, timeout=3.0)
+        response = requests.get(url, timeout=timeout)
         if response.status_code == 404:
             return None
         response.raise_for_status()
-        return response.json()
-    except requests.exceptions.RequestException as e:
-        logger.error(f"Failed to fetch bucket entry {artifact_id} from {target_url}: {e}")
-        return None
+        data = response.json()
+        if isinstance(data, dict):
+            record = data.get("artifact", data)
+            if isinstance(record, dict) and record.get("artifact_id") == artifact_id:
+                return record
+    except (requests.RequestException, ValueError):
+        logger.warning("Could not read Bucket artifact %s", artifact_id)
+    return None
 
 
 # ============================================================
@@ -404,7 +491,7 @@ def verify_bucket_entry(artifact: Dict[str, Any]) -> ReplayResult:
     Replay-verify a single bucket artifact from the external Bucket Service.
     """
     execution_id = artifact.get("artifact_id", "UNKNOWN")
-    payload = artifact.get("payload", {})
+    payload = artifact.get("payload") or {}
 
     trace_hash = payload.get("trace_hash", "UNKNOWN")
     original_decision = payload.get("decision", "UNKNOWN")
@@ -412,7 +499,7 @@ def verify_bucket_entry(artifact: Dict[str, Any]) -> ReplayResult:
 
     # Step 1: Verify replay proof / artifact hash
     recomputed_hash = compute_artifact_hash(artifact)
-    stored_hash = artifact.get("artifact_hash", "")
+    stored_hash = artifact.get("artifact_hash") or artifact.get("hash")
     replay_proof_valid = recomputed_hash == stored_hash
 
     if not replay_proof_valid:
@@ -503,42 +590,20 @@ def verify_bucket_entry(artifact: Dict[str, Any]) -> ReplayResult:
     return result
 
 
-def verify_all() -> List[ReplayResult]:
-    """Replay-verify ALL entries fetched from the external Bucket."""
-    entries = get_bucket_entries()
-    results = []
-    if isinstance(entries, dict) and "items" in entries:
-        entries = entries["items"]
-    elif isinstance(entries, dict) and "artifacts" in entries:
-        entries = entries["artifacts"]
-
-    for entry in entries:
-        result = verify_bucket_entry(entry)
-        results.append(result)
-    return results
+def verify_all(limit: int = 100, offset: int = 0) -> List[ReplayResult]:
+    """Bound each replay to one requested page of the shared ledger."""
+    return [
+        verify_bucket_entry(entry)
+        for entry in get_bucket_entries(limit=limit, offset=offset)
+        if entry.get("source_module_id") in {"text_risk_scoring_service", "bhiv_enforcement_gate"}
+    ]
 
 
 def verify_by_trace_hash(trace_hash: str) -> Optional[ReplayResult]:
-    """
-    Search external Bucket for an artifact matching the trace_hash
-    and replay-verify it.
-    """
-    entries = get_bucket_entries()
-    if isinstance(entries, dict) and "artifacts" in entries:
-        entries = entries["artifacts"]
-    elif isinstance(entries, dict) and "items" in entries:
-        entries = entries["items"]
-
-    for entry in entries:
-        payload = entry.get("payload", {})
+    """Use Bucket's trace filter so older records remain reachable beyond page one."""
+    for entry in get_bucket_entries(trace_id=trace_hash):
+        payload = entry.get("payload") or {}
         if payload.get("trace_hash") == trace_hash or entry.get("artifact_id") == trace_hash:
             return verify_bucket_entry(entry)
-
-    return None
-
-
-# ============================================================
-# END OF EXTERNAL API ADAPTER
-# Local storage and in-memory ledgers have been permanently 
-# removed to comply with bucket decoupling (Phase 3).
-# ============================================================
+    entry = get_bucket_entry(trace_hash)
+    return verify_bucket_entry(entry) if entry else None

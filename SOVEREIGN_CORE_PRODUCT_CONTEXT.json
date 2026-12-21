@@ -1,7 +1,7 @@
 {
   "product_knowledge_metadata": {
     "pkb_id": "PKB-001",
-    "product": "Sovereign core",
+    "product": "SOVEREIGN CORE",
     "author": "Rajaryan Verma",
     "title": "Core Governed Task Engine Invariants",
     "domain": "Niyantran Task Workflow System",
@@ -12,7 +12,7 @@
     ]
   },
   "project_identity": {
-    "product_name": "Sovereign Core / RAJYA Validation Engine",
+    "product_name": "SOVEREIGN CORE",
     "system_id": "urn:bhiv:sovereign:rajya:v1",
     "canonical_ecosystem_id": "BHIV-RAJYA-CORE-V1",
     "alias_names": [
@@ -321,7 +321,7 @@
     {
       "path": "/panel",
       "method": "GET",
-      "purpose": "Renders the browser-based Sovereign Core Control Panel UI."
+      "purpose": "Renders the browser-based SOVEREIGN CORE Control Panel UI."
     },
     {
       "path": "/health",

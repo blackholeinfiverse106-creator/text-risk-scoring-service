@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-BHIV Rajya Enforcement Gateway — Deployment Verification Suite
+SOVEREIGN CORE — Deployment Verification Suite
 Validates container health, core API contracts, and JWKS endpoints.
 """
 

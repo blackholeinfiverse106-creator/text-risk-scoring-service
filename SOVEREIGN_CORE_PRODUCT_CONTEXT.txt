@@ -1,6 +1,6 @@
 ================================================================================
 PRODUCT KNOWLEDGE CONTEXT (PKB-001)
-Product: Sovereign core
+Product: SOVEREIGN CORE
 Author: Rajaryan Verma
 Title: Core Governed Task Engine Invariants
 Domain: Niyantran Task Workflow System
@@ -12,7 +12,7 @@ Key Standards:
 
 1. SYSTEM IDENTITY & REGISTERED METADATA
 --------------------------------------------------------------------------------
-Product Name:            Sovereign Core / RAJYA Validation Engine
+Product Name:            SOVEREIGN CORE
 Canonical Ecosystem ID:  urn:bhiv:sovereign:rajya:v1 (BHIV-RAJYA-CORE-V1)
 Alias Names:             Text Risk Scoring Service, BHIV Enforcement Gateway,
                          Rajya Governance Gate, Parikshak Remediation Core
@@ -136,7 +136,7 @@ Local/Staging Gateway:   http://localhost:8000
 * POST /api/v1/bucket/replay/{h}  -> Replays past execution trace for determinism proof.
 * POST /api/v1/bucket/replay_all  -> Batch replay verification across all bucket entries.
 * GET  /api/v1/niyantran/traces   -> Live stream of recent execution states for dashboard.
-* GET  /panel                     -> Serves the Sovereign Core Control Panel HTML UI.
+* GET  /panel                     -> Serves the SOVEREIGN CORE Control Panel HTML UI.
 * GET  /health                    -> Health probe: {"status": "ok", "service": "bhiv-enforcement-gateway"}.
 
 6. OVERALL PROJECT STATUS: COMPLETED, ONGOING & PENDING WORK

@@ -1,5 +1,5 @@
 # ============================================================
-# BHIV Rajya Enforcement Gateway — Local Development Compose
+# SOVEREIGN CORE — Local Development Compose
 # ============================================================
 
 services:
@@ -10,6 +10,8 @@ services:
     container_name: bhiv_rajya_core
     ports:
       - "${GATEWAY_PORT:-8015}:8000"
+    volumes:
+      - ./.rajya-data:/srv/enforcement-gateway/.rajya-data
     env_file:
       - .env
     environment:

@@ -1,5 +1,5 @@
 # ============================================================
-# BHIV Rajya Enforcement Gateway — Production Dockerfile
+# SOVEREIGN CORE — Production Dockerfile
 # Deterministic, secure container packaging
 # ============================================================
 
@@ -45,12 +45,15 @@ COPY app/ ./app/
 COPY policy_engine/ ./policy_engine/
 COPY feedback/ ./feedback/
 COPY scripts/ ./scripts/
+COPY ui/control_panel.html ./ui/control_panel.html
 
 # Ensure start script is executable and transfer ownership
-RUN chmod +x ./scripts/start.sh && \
+RUN sed -i 's/\r$//' ./scripts/start.sh && \
+    chmod +x ./scripts/start.sh && \
     chown -R enforcement:enforcement /srv/enforcement-gateway
 
 USER enforcement
+RUN test -s ui/control_panel.html && test -r ui/control_panel.html
 
 EXPOSE 8000
 

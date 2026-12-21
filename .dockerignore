@@ -1,5 +1,8 @@
 # Version control
- .git
+.git
+.env
+.env.*
+node_modules/
 .gitignore
 
 # Python runtime
@@ -15,7 +18,8 @@ env/
 tests/
 tools/
 docs/
-ui/
+ui/*
+!ui/control_panel.html
 
 # IDE
 .vscode/
@@ -43,3 +47,5 @@ requirements-dev.txt
 *.log
 *.txt
 !requirements.txt
+.rajya-data/
+.rajya/

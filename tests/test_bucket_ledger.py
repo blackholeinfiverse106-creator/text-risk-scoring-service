@@ -49,15 +49,20 @@ def test_compute_artifact_hash_excludes_itself():
 # Write Entry (POST)
 # ============================================================
 
-@patch("app.layer5_bucket.requests.post")
-def test_write_bucket_entry_success(mock_post):
+@patch("app.layer5_bucket.requests.Session.post")
+@patch("app.layer5_bucket.requests.Session.get")
+def test_write_bucket_entry_success(mock_get, mock_post):
     """Test that a successful post formats the artifact correctly."""
     
     # Mock successful response
-    mock_post.return_value = MagicMock()
-    mock_post.return_value.raise_for_status = MagicMock()
-    mock_post.return_value.text = '{"hash": "mocked_hash"}'
-    mock_post.return_value.json.return_value = {"hash": "mocked_hash"}
+    mock_get.return_value.status_code = 200
+    def get_body():
+        if mock_post.called:
+            return mock_post.call_args.kwargs["json"]
+        return {"chain_state": {"last_hash": "d" * 64}}
+    mock_get.return_value.json.side_effect = get_body
+    mock_post.return_value.status_code = 200
+    mock_post.return_value.json.return_value = {"hash": "b" * 64}
 
     result = write_bucket_entry(
         execution_id="exec-abc-123",
@@ -72,10 +77,11 @@ def test_write_bucket_entry_success(mock_post):
 
     # Validate output
     assert result is not None
-    assert result["artifact_id"] == "exec-abc-123"
+    assert result["payload"]["execution_id"] == "exec-abc-123"
+    assert result["parent_hash"] == "d" * 64
     assert result["source_module_id"] == "text_risk_scoring_service"
     assert result["schema_version"] == "1.0.0"
-    assert result["artifact_type"] == "truth_event"
+    assert result["artifact_type"] == "event_records"
     assert "artifact_hash" in result
     
     # Payload validation
@@ -88,11 +94,12 @@ def test_write_bucket_entry_success(mock_post):
     mock_post.assert_called_once()
     args, kwargs = mock_post.call_args
     assert args[0] == f"{BUCKET_SERVICE_URL}/bucket/artifact"
-    assert kwargs["json"] == result
+    assert kwargs["json"] == {k: v for k, v in result.items() if k not in {"hash", "artifact_hash"}}
 
 
-@patch("app.layer5_bucket.requests.post")
-def test_write_bucket_entry_fail_open(mock_post):
+@patch("app.layer5_bucket.requests.Session.post")
+@patch("app.layer5_bucket._latest_parent", return_value=None)
+def test_write_bucket_entry_fail_open(mock_head, mock_post):
     """Test that if the bucket service fails, we catch the exception and return None."""
     
     # Mock network failure
@@ -110,6 +117,7 @@ def test_write_bucket_entry_fail_open(mock_post):
     )
 
     # Result should be None (fail open)
+    mock_post.assert_called_once()
     assert result is None
 
 

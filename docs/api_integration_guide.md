@@ -1,6 +1,6 @@
-# BHIV Enforcement Gateway - API Integration Guide
+# SOVEREIGN CORE - API Integration Guide
 
-This document provides a comprehensive integration guide for the **BHIV Enforcement Gateway**, detailing all endpoints, their interactions, execution flow, and exact payload formats passing through all phases of the pipeline.
+This document provides a comprehensive integration guide for the **SOVEREIGN CORE**, detailing all endpoints, their interactions, execution flow, and exact payload formats passing through all phases of the pipeline.
 
 ---
 

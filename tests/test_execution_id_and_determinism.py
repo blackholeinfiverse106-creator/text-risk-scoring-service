@@ -274,12 +274,12 @@ class TestDeterminismValidation:
             assert result.trace_hash == ref_hash, \
                 f"Trace hash diverged at iteration {i}"
 
-    @patch("app.layer5_bucket.requests.post")
-    def test_full_pipeline_determinism_1000_iterations(self, mock_post):
-        """Full Core pipeline: 1000 iterations must produce identical MandalaInvocationResult."""
-        # Mock bucket POST to avoid 1000 HTTP calls
-        mock_post.return_value = MagicMock()
-        mock_post.return_value.raise_for_status = MagicMock()
+    @patch("app.layer4_core.write_execution_record", return_value={"artifact_id": "test-artifact"})
+    @patch("app.layer4_core.requests")
+    def test_full_pipeline_determinism_1000_iterations(self, core_http, mock_write):
+        """Stable decision, risk and request hash under repeated successful dispatch."""
+        core_http.post.return_value.status_code = 200
+        core_http.post.return_value.json.return_value = {"status": "success"}
 
         dgic = _make_dgic_state()
 
@@ -293,6 +293,8 @@ class TestDeterminismValidation:
             source_system=SourceSystem.AI_BEING,
         )
 
+        assert ref.bucket_status == "STORED"
+        assert ref.enforcement_decision == EnforcementDecision.ALLOW
         ref_decision = ref.enforcement_decision.value
         ref_risk = ref.risk_score
         ref_hash = ref.trace_hash

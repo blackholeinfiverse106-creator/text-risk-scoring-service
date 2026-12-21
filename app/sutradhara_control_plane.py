@@ -174,7 +174,6 @@ def _invoke_mandala_internal(
             execution_id=execution_id, enforcement_decision=EnforcementDecision.ABSTAIN,
             risk_score=0.0, confidence=0.0, trace_hash=trace_hash, failure_reason=f"DGIC snapshot rejected: {str(e)}"
         )
-        emit_enforcement_telemetry(execution_id, result.enforcement_decision.value, result.risk_score, result.confidence, result.trace_hash)
         return result
 
     # ── Step 2: Intelligence Computation (Layer 0 — unchanged) ──
@@ -210,7 +209,6 @@ def _invoke_mandala_internal(
     except EnforcementHardFailure as e:
         logger.error(f"Enforcement hard failure | execution_id={execution_id}")
         result = MandalaInvocationResult(execution_id=execution_id, enforcement_decision=EnforcementDecision.DENY, risk_score=0.0, confidence=0.0, trace_hash=trace_hash, failure_reason=f"Enforcement hard failure: {e.code} — {e.message}")
-        emit_enforcement_telemetry(execution_id, result.enforcement_decision.value, result.risk_score, result.confidence, result.trace_hash)
         return result
 
     # ── PROOF LOG: RAJYA validation start ──
@@ -224,16 +222,24 @@ def _invoke_mandala_internal(
     )
 
     # ── Step 4.5: KESHAV Analytics (Root Cause / Dependency Analysis) ──
-    from app.layer2_5_keshav_client import analyze_with_keshav
+    from app.layer2_5_keshav_client import analyze_with_keshav, KeshavIdentityError
     from app.rajya_validation_engine import consume as rajya_consume
 
-    keshav_output = analyze_with_keshav(
-        execution_id=execution_id,
-        trace_hash=trace_hash
-    )
-    # Strictly enforce KESHAV's execution path by passing output to RAJYA
-    rajya_consume(keshav_output, trace_id=trace_hash)
-
+    try:
+        keshav_output = analyze_with_keshav(
+            execution_id, trace_hash, decision=derived_decision, risk_score=intelligence.final_risk
+        )
+        rajya_consume(keshav_output, trace_id=trace_hash)
+    except KeshavIdentityError as exc:
+        niyantran_state["keshav_status"] = "MISMATCH"
+        return MandalaInvocationResult(
+            execution_id=execution_id, enforcement_decision=EnforcementDecision.DENY,
+            risk_score=intelligence.final_risk, confidence=derived_confidence,
+            trace_hash=trace_hash, failure_reason=str(exc),
+        )
+    niyantran_state["keshav_status"] = "CONSUMED" if keshav_output else "UNAVAILABLE"
+    if keshav_output:
+        niyantran_state["keshav_severity"] = keshav_output["severity"]
 
     # ── Step 5: RAJYA — Final authority validation (UNMODIFIED) ──
     rajya_result, rajya_rejection = validate_execution_request({
@@ -268,7 +274,6 @@ def _invoke_mandala_internal(
             trace_hash=trace_hash,
             failure_reason=f"RAJYA REJECT: {rajya_rejection.code} — {rajya_rejection.reason}",
         )
-        emit_enforcement_telemetry(execution_id, result.enforcement_decision.value, result.risk_score, result.confidence, result.trace_hash)
         return result
 
     # ── Step 6: Sarathi — Mint enforcement token (ONLY after RAJYA approval) ──
@@ -291,7 +296,6 @@ def _invoke_mandala_internal(
             trace_hash=trace_hash,
             failure_reason=f"Sarathi token mint error: {e.code} — {e.message}",
         )
-        emit_enforcement_telemetry(execution_id, result.enforcement_decision.value, result.risk_score, result.confidence, result.trace_hash)
         return result
 
     niyantran_state["sarathi_status"] = enforcement_token.token_status
@@ -308,7 +312,6 @@ def _invoke_mandala_internal(
             trace_hash=trace_hash,
             failure_reason=f"Sarathi gate HARD BLOCK: {e.code} — {e.message}",
         )
-        emit_enforcement_telemetry(execution_id, result.enforcement_decision.value, result.risk_score, result.confidence, result.trace_hash)
         return result
 
     # ── PROOF LOG: Core execution decision ──
@@ -348,16 +351,13 @@ def _invoke_mandala_internal(
     )
     
     niyantran_state["core_status"] = core_result.enforcement_decision.value
-    niyantran_state["bucket_persistence"] = True  # If core_result returned, bucket layer succeeded (or failed-open)
-    
-    emit_enforcement_telemetry(
-        execution_id=core_result.execution_id,
-        enforcement_decision=core_result.enforcement_decision.value,
-        risk_score=core_result.risk_score,
-        confidence=core_result.confidence,
-        trace_hash=core_result.trace_hash,
-    )
-    
+    niyantran_state["bucket_status"] = core_result.bucket_status
+    niyantran_state["bucket_artifact_id"] = core_result.bucket_artifact_id
+    niyantran_state["bucket_delivery_id"] = core_result.bucket_delivery_id
+    niyantran_state["bucket_error"] = core_result.bucket_error
+    niyantran_state["bucket_hash"] = core_result.bucket_hash
+    niyantran_state["bucket_parent_hash"] = core_result.bucket_parent_hash
+    niyantran_state["bucket_persistence"] = core_result.bucket_status == "STORED"
     return core_result
 
 
@@ -379,6 +379,10 @@ def invoke_mandala(
         "sarathi_status": "PENDING",
         "core_status": "PENDING",
         "bucket_persistence": False,
+        "bucket_status": "NOT_ATTEMPTED",
+        "bucket_artifact_id": None,
+        "keshav_status": "NOT_ATTEMPTED",
+        "insightflow_status": "NOT_ATTEMPTED",
         "failure_reason": None,
         "trace_hash": None
     }
@@ -386,6 +390,13 @@ def invoke_mandala(
         result = _invoke_mandala_internal(
             execution_id, actor, proposed_action, context_signals, dgic_epistemic_state, source_system, niyantran_state
         )
+        telemetry = emit_enforcement_telemetry(
+            execution_id, result.enforcement_decision.value, result.risk_score,
+            result.confidence, result.trace_hash,
+        )
+        from app.insight_client import flow_decision_id
+        niyantran_state["insightflow_status"] = telemetry.delivery_status
+        niyantran_state["insightflow_decision_id"] = flow_decision_id(execution_id)
         niyantran_state["risk_score"] = result.risk_score
         niyantran_state["confidence"] = result.confidence
         niyantran_state["trace_hash"] = result.trace_hash

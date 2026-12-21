@@ -240,9 +240,11 @@ class TestExecutionIdMismatchStopsAtRajya:
 class TestOnlyAllowPassesRajya:
     """Prove that ONLY full ALLOW from both Sarathi and Enforcement passes RAJYA."""
 
-    @patch("app.layer4_core.execute_action")
-    def test_allow_path_core_does_execute(self, mock_exec):
+    @patch("app.layer4_core.requests")
+    def test_allow_path_core_does_execute(self, core_http):
         """Clean action + KNOWN state → RAJYA APPROVED → Core executes."""
+        core_http.post.return_value.status_code = 200
+        core_http.post.return_value.json.return_value = {"status": "success"}
         result = invoke_mandala(
             execution_id="pass-001",
             actor="test-agent",
@@ -253,11 +255,12 @@ class TestOnlyAllowPassesRajya:
         )
         assert result.enforcement_decision == EnforcementDecision.ALLOW
         assert result.failure_reason is None
-        # execute_action MUST be called exactly once
-        mock_exec.assert_called_once()
-        call_args = mock_exec.call_args
-        assert call_args[0][0] == "Generate daily report"
-        assert call_args[0][1] == "pass-001"
+        core_http.post.assert_called_once()
+        call_args = core_http.post.call_args
+        assert call_args.args[0].endswith("/execute_task")
+        assert call_args.kwargs["json"]["input"] == "Generate daily report"
+        assert call_args.kwargs["json"]["trace_id"] == "pass-001"
+        assert result.bucket_status == "UNCONFIRMED"
 
     def test_rajya_approve_payload(self):
         """RAJYA unit: all valid → EXECUTION_APPROVED."""

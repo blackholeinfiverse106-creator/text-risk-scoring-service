@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
-from typing import Optional
+import json
+import os
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -10,8 +12,7 @@ from app.enforcement_schemas import (
 )
 from app.layer5_bucket import write_execution_record
 import dataclasses
-from app.execution_controller import execute_action, block_execution
-from app.rajya_validation_engine import RajyaValidationResult
+from app.execution_controller import block_execution
 from app.layer1_sarathi import SarathiEnforcementToken, enforce_token, SarathiHardBlockError
 import requests
 
@@ -24,6 +25,13 @@ class MandalaInvocationResult(BaseModel):
     confidence: float = Field(..., ge=0.0, le=1.0)
     trace_hash: str = Field(..., min_length=64, max_length=64)
     failure_reason: Optional[str] = Field(None)
+    bucket_delivery_id: Optional[str] = None
+    bucket_error: Optional[str] = None
+    bucket_status: Literal["NOT_ATTEMPTED", "STORED", "UNCONFIRMED", "PENDING"] = "NOT_ATTEMPTED"
+    bucket_artifact_id: Optional[str] = None
+    bucket_hash: Optional[str] = None
+    bucket_parent_hash: Optional[str] = None
+
 
 def execute_core_mandala(
     execution_id: str,
@@ -35,124 +43,51 @@ def execute_core_mandala(
     request_payload: dict,
     dgic_snapshot_dict: dict
 ) -> MandalaInvocationResult:
-    """
-    Core Execution Layer — Pure Execution Only.
-
-    Core does NOT:
-      - Check Sarathi decisions
-      - Check Enforcement verdicts
-      - Perform any final decision validation
-
-    Core receives RAJYA's verdict AND passes the enforcement token through
-    Sarathi's enforce_token() gate:
-      - enforce_token() returns ALLOW → execute_action()
-      - enforce_token() raises SarathiHardBlockError → block_execution()
-
-    The enforcement token gate is the final authority.
-    No intelligence. No governance. No decision logic. Execution only.
-    """
-
-    # ── PROOF LOG: Core execution entry ──
-    logger.info(
-        f"CORE ENTRY | execution_id={execution_id} | token_present={enforcement_token is not None}",
-        extra={
-            "event_type": "core_execution_start",
-            "execution_id": execution_id,
-            "token_present": enforcement_token is not None,
-        },
-    )
-
-    # ── Sarathi Gate: enforce_token() is the sole authority ──
+    """Record the Core outcome once, independently of the ledger receipt."""
+    logger.info("Core entry for %s", execution_id, extra={"event_type": "core_execution_start"})
+    core_decision = EnforcementDecision.DENY
+    final_failure_reason = None
     try:
         gate_verdict = enforce_token(enforcement_token, pipeline_execution_id=execution_id)
-    except SarathiHardBlockError as e:
-        core_decision = EnforcementDecision.DENY
-        final_failure_reason = f"Sarathi gate HARD BLOCK: {e.code} — {e.message}"
+    except SarathiHardBlockError as exc:
+        gate_verdict = "BLOCK"
+        final_failure_reason = f"Sarathi gate HARD BLOCK: {exc.code} — {exc.message}"
         block_execution(proposed_action, execution_id, final_failure_reason)
-        logger.warning(
-            f"CORE BLOCKED | execution_id={execution_id} | action='{proposed_action}' | sarathi_gate=BLOCK | code={e.code}",
-            extra={
-                "event_type": "core_action_blocked_proof",
-                "execution_id": execution_id,
-                "core_decision": core_decision.value,
-                "sarathi_gate_code": e.code,
-                "failure_reason": final_failure_reason,
-            },
-        )
+    else:
+        core_url = os.environ.get("CORE_SERVICE_URL", "http://163.128.209.18:8004")
+        payload = {
+            "input": proposed_action,
+            "agent": request_payload.get("actor", "marine-intelligence-bot"),
+            "trace_id": execution_id,
+            "execution_token": json.dumps(dataclasses.asdict(enforcement_token)),
+        }
+        try:
+            response = requests.post(f"{core_url.rstrip('/')}/execute_task", json=payload, timeout=10)
+            if response.status_code == 200:
+                body = response.json()
+                status = body.get("status") if isinstance(body, dict) else None
+                output = body.get("agent_output", {}) if isinstance(body, dict) else {}
+                if (str(status).lower() in {"success", "completed", "ok"}
+                        and not body.get("error") and body.get("success") is not False
+                        and isinstance(output, dict) and not output.get("error")
+                        and str(output.get("status", "")).lower() not in {"error", "failed", "failure"}
+                        and body.get("trace_id") in (None, execution_id)):
+                    core_decision = EnforcementDecision.ALLOW
+                else:
+                    if isinstance(output, dict) and "both primary and fallback agents failed" in str(output.get("error", "")).lower():
+                        final_failure_reason = "Core reported that both primary and fallback agents failed."
+                    else:
+                        final_failure_reason = "External Core did not confirm task success. Check agent availability and Core logs."
+            else:
+                final_failure_reason = f"External Core API failed with status {response.status_code}: {response.text}"
+        except ValueError:
+            final_failure_reason = "External Core returned invalid JSON"
+        except requests.RequestException as exc:
+            final_failure_reason = f"External Core API connection error: {exc}"
 
-        write_execution_record(
-            execution_id=execution_id,
-            decision=core_decision.value,
-            risk_score=sarathi_risk_score,
-            confidence=sarathi_confidence,
-            trace_hash=sarathi_trace_hash,
-            request_payload=request_payload,
-            dgic_snapshot=dgic_snapshot_dict,
-            failure_reason=final_failure_reason,
-        )
-
-        result = MandalaInvocationResult(
-            execution_id=execution_id,
-            enforcement_decision=core_decision,
-            risk_score=sarathi_risk_score,
-            confidence=sarathi_confidence,
-            trace_hash=sarathi_trace_hash,
-            failure_reason=final_failure_reason,
-        )
-
-        logger.info(
-            f"CORE EXIT | execution_id={execution_id} | decision={core_decision.value} | gate=BLOCK",
-            extra={
-                "event_type": "core_execution_result",
-                "execution_id": execution_id,
-                "enforcement_decision": core_decision.value,
-                "sarathi_gate": "BLOCK",
-            },
-        )
-        return result
-
-    # ── Gate passed: ALLOW → execute ──
-    core_decision = EnforcementDecision.ALLOW
-    final_failure_reason = None
-    
-    import os
-    import json
-    
-    # LIVE EXTERNAL INTEGRATION: Trigger execution on external Core Service
-    core_url = os.environ.get("CORE_SERVICE_URL", "http://163.128.209.18:8004")
-    endpoint = f"{core_url}/execute_task"
-    
-    payload = {
-        "input": proposed_action,
-        "agent": request_payload.get("actor", "marine-intelligence-bot"),
-        "trace_id": execution_id,
-        "execution_token": json.dumps(dataclasses.asdict(enforcement_token)) if enforcement_token else ""
-    }
-    
-    try:
-        response = requests.post(endpoint, json=payload, timeout=10)
-        if response.status_code == 200:
-            logger.info(f"External Core API Success | trace_id={execution_id} | response={response.text}")
-        else:
-            core_decision = EnforcementDecision.DENY
-            final_failure_reason = f"External Core API failed with status {response.status_code}: {response.text}"
-            logger.error(final_failure_reason)
-    except Exception as e:
-        core_decision = EnforcementDecision.DENY
-        final_failure_reason = f"External Core API connection error: {str(e)}"
-        logger.error(final_failure_reason)
-    logger.info(
-        f"CORE EXECUTED | execution_id={execution_id} | action='{proposed_action}' | sarathi_gate=ALLOW",
-        extra={
-            "event_type": "core_action_executed_proof",
-            "execution_id": execution_id,
-            "core_decision": core_decision.value,
-            "sarathi_gate": gate_verdict,
-            "token_signature": enforcement_token.signature_hash,
-        },
-    )
-
-    write_execution_record(
+    delivery = {}
+    receipt = write_execution_record(
+        delivery=delivery,
         execution_id=execution_id,
         decision=core_decision.value,
         risk_score=sarathi_risk_score,
@@ -163,29 +98,28 @@ def execute_core_mandala(
         failure_reason=final_failure_reason,
     )
 
+    artifact_id = receipt.get("artifact_id") if isinstance(receipt, dict) else None
+    if not isinstance(artifact_id, str) or not artifact_id.strip():
+        artifact_id = None
     result = MandalaInvocationResult(
         execution_id=execution_id,
         enforcement_decision=core_decision,
         risk_score=sarathi_risk_score,
         confidence=sarathi_confidence,
         trace_hash=sarathi_trace_hash,
+        bucket_status="STORED" if artifact_id else delivery.pop("bucket_status", "UNCONFIRMED"),
+        **delivery,
+        bucket_artifact_id=artifact_id,
+        bucket_hash=receipt.get("hash") if artifact_id else None,
+        bucket_parent_hash=receipt.get("parent_hash") if artifact_id else None,
         failure_reason=final_failure_reason,
     )
 
-    # ── PROOF LOG: Core execution exit ──
     logger.info(
-        f"CORE EXIT | execution_id={execution_id} | decision={core_decision.value} | sarathi_gate=ALLOW",
-        extra={
-            "event_type": "core_execution_result",
-            "execution_id": execution_id,
-            "enforcement_decision": core_decision.value,
-            "risk_score": sarathi_risk_score,
-            "trace_hash": sarathi_trace_hash,
-            "sarathi_gate": "ALLOW",
-            "token_signature": enforcement_token.signature_hash,
-        },
+        "Core exit for %s, decision=%s, gate=%s, bucket=%s",
+        execution_id, core_decision.value, gate_verdict, result.bucket_status,
+        extra={"event_type": "core_execution_result", "execution_id": execution_id},
     )
-
     return result
 
 from dataclasses import dataclass

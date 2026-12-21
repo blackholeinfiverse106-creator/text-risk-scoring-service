@@ -1,5 +1,5 @@
 # ============================================================
-# BHIV Rajya Enforcement Gateway — Production Compose Template
+# SOVEREIGN CORE — Production Compose Template
 #
 # IMG_TAG is replaced at deploy time with the 7-char Git SHA.
 # Do not run this file directly — it is compiled by the CI/CD pipeline.
