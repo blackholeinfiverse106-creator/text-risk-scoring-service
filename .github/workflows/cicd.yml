@@ -30,6 +30,34 @@ jobs:
         run: |
           docker compose -f docker-compose.production.yml config --quiet
 
+      - &configure_ssh
+        name: Validate and install production SSH host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS || vars.VM_KNOWN_HOSTS }}
+          VM_HOST_KEY: ${{ vars.VM_HOST_KEY || secrets.VM_HOST_KEY }}
+          VM_IP: ${{ secrets.VM_IP }}
+          VM_PORT: ${{ secrets.VM_PORT }}
+        run: |
+          set -euo pipefail
+          : "${VM_IP:?Missing VM_IP}" "${VM_PORT:?Missing VM_PORT}"
+          host="$VM_IP"
+          if [[ "$VM_PORT" != 22 ]]; then host="[$VM_IP]:$VM_PORT"; fi
+          umask 077
+          mkdir -p ~/.ssh
+          if [[ -n "$VM_KNOWN_HOSTS" ]]; then
+            printf '%s\n' "$VM_KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+          elif [[ -n "$VM_HOST_KEY" ]]; then
+            read -r algorithm key _ <<< "$VM_HOST_KEY"
+            printf '%s %s %s\n' "$host" "$algorithm" "$key" > ~/.ssh/known_hosts
+          else
+            echo "::error::Set Actions variable VM_HOST_KEY to the verified contents of /etc/ssh/ssh_host_ed25519_key.pub from the VM console, or supply VM_KNOWN_HOSTS."
+            exit 1
+          fi
+          if ! ssh-keygen -F "$host" -f ~/.ssh/known_hosts | ssh-keygen -lf - >/dev/null 2>&1; then
+            echo "::error::Invalid SSH host key or no matching entry for VM_IP and VM_PORT."
+            exit 1
+          fi
+
       - name: Upload deployment artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -72,6 +100,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - *configure_ssh
+
       - name: Download deployment artifacts
         uses: actions/download-artifact@v4
         with:
@@ -90,15 +120,6 @@ jobs:
           umask 077
           tar -czf deployment.tar.gz docker-compose.production.template.yml .env
 
-      - name: Verify deployment host key configuration
-        env:
-          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
-        run: |
-          test -n "$VM_KNOWN_HOSTS" || { echo "Missing verified VM_KNOWN_HOSTS"; exit 1; }
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-
       - name: Install sshpass
         run: |
           sudo apt-get update && sudo apt-get install -y sshpass
@@ -115,7 +136,7 @@ jobs:
         run: |
           sshpass -e scp -P ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=yes deployment.tar.gz ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }}:~/RAJYA/deployment.tar.gz
 
-      - name: Deploy production stack on VM
+      - name: Prepare and pull production image on VM
         env:
           SSHPASS: ${{ secrets.VM_PASSWORD }}
         run: |
@@ -155,7 +176,16 @@ jobs:
             # Log out from Docker Hub
             docker logout
             
-            # Up the service
+          EOF
+
+      - name: Deploy production stack on VM
+        id: rollout
+        env:
+          SSHPASS: ${{ secrets.VM_PASSWORD }}
+        run: |
+          sshpass -e ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=yes ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
+            set -euo pipefail
+            cd ~/RAJYA
             docker compose -f docker-compose.production.yml up -d --remove-orphans
             
             # Verify deployment status and run health checks
@@ -211,42 +241,12 @@ jobs:
             fi
             
             echo "| $(date -u +'%Y-%m-%d %H:%M:%S UTC') | ${{ needs.build.outputs.sha_short }} | SUCCESS | Stable deployment |" >> docs/RELEASE_HISTORY.md
+            mkdir -p /var/tmp/RAJYA
+            cp docs/RELEASE_HISTORY.md /var/tmp/RAJYA/RELEASE_HISTORY.md
           EOF
-
-      - name: Save persistent Release History
-        if: always()
-        env:
-          SSHPASS: ${{ secrets.VM_PASSWORD }}
-        run: |
-          sshpass -e ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=yes ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
-            set -euo pipefail
-            cd ~/RAJYA
-            if [ -f docs/RELEASE_HISTORY.md ]; then
-              mkdir -p /var/tmp/RAJYA
-              cp docs/RELEASE_HISTORY.md /var/tmp/RAJYA/RELEASE_HISTORY.md
-            fi
-          EOF
-
-  rollback:
-    name: Rollback on deployment failure
-    needs: [build, deploy]
-    if: always() && needs.deploy.result == 'failure'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Verify deployment host key configuration
-        env:
-          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
-        run: |
-          test -n "$VM_KNOWN_HOSTS" || { echo "Missing verified VM_KNOWN_HOSTS"; exit 1; }
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-
-      - name: Install sshpass
-        run: |
-          sudo apt-get update && sudo apt-get install -y sshpass
 
       - name: Automatic Rollback on Failure
+        if: failure() && steps.rollout.outcome == 'failure'
         env:
           SSHPASS: ${{ secrets.VM_PASSWORD }}
         run: |

@@ -20,7 +20,17 @@ The client retries timeouts and HTTP 503 at most twice with exponential backoff 
 
 The [Nginx example](../deploy/insightflow.nginx.conf.example) assumes a reverse proxy on the InsightFlow VM. It uses a reserved hostname and placeholder certificate paths. Infrastructure must supply DNS and certificates, restrict direct access to 8122, review proxy logging and validate with `nginx -t` before reloading. The sample excludes headers and query strings from its access log. Keep the private audit Bucket off the public network.
 
-The RAJYA workflow consumes the existing `RAJYA_ENV_FILE` Actions secret. An authorized maintainer can provision runtime settings there if approved by the organization. This is a deployment input, not an approved person-to-person handoff channel. Keep the token out of tickets, commits, CI output and chats. Set `VM_KNOWN_HOSTS` for deploy and rollback to the host key entry verified independently by the VM administrator, including the SSH port for nonstandard ports. The workflow refuses unknown host keys.
+The RAJYA workflow consumes the existing `RAJYA_ENV_FILE` Actions secret. An authorized maintainer can provision runtime settings there if approved by the organization. Keep the token out of tickets, commits, CI output and chats.
+
+### Production SSH setup
+
+From a trusted VM console, run `cat /etc/ssh/ssh_host_ed25519_key.pub`. Copy only the public line beginning with `ssh-ed25519`. Never copy the private file without the `.pub` extension.
+
+In GitHub, open **Settings → Secrets and variables → Actions → Variables → New repository variable**. Set `VM_HOST_KEY` to the public line. The workflow uses `VM_IP` and `VM_PORT` to construct the host entry. Use the SSH port, not the RAJYA HTTP port.
+
+Alternatively, supply `VM_KNOWN_HOSTS` as an Actions secret or variable containing a verified OpenSSH entry. Use `host ssh-ed25519 PUBLIC_KEY` for port 22 or `[host]:port ssh-ed25519 PUBLIC_KEY` for a custom port. This setting takes precedence over `VM_HOST_KEY`. The original workflow at commit `2d74b6c` accepts only the `VM_KNOWN_HOSTS` secret.
+
+After adding the setting, run the updated workflow on main. Validation checks the configured key before building. SSH verifies the actual server key during deployment. If the VM key changes, confirm the replacement through the trusted console before updating GitHub.
 
 Production Compose mounts `rajya_state` at `/srv/enforcement-gateway/.rajya-data`. Before replacing a previous container, back up its SQLite state and migrate it into the named volume with ownership for UID 1000. Keep the old container data until the migrated history is verified. Protect backups as sensitive data. Restrict access to the RAJYA panel and trace API at the gateway.
 
