@@ -31,6 +31,7 @@ jobs:
           docker compose -f docker-compose.production.yml config --quiet
 
       - &configure_ssh
+        id: host_key
         name: Validate and install production SSH host key
         env:
           VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS || vars.VM_KNOWN_HOSTS }}
@@ -50,8 +51,8 @@ jobs:
             read -r algorithm key _ <<< "$VM_HOST_KEY"
             printf '%s %s %s\n' "$host" "$algorithm" "$key" > ~/.ssh/known_hosts
           else
-            echo "::error::Set Actions variable VM_HOST_KEY to the verified contents of /etc/ssh/ssh_host_ed25519_key.pub from the VM console, or supply VM_KNOWN_HOSTS."
-            exit 1
+            echo "use_cache=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           if ! ssh-keygen -F "$host" -f ~/.ssh/known_hosts | ssh-keygen -lf - >/dev/null 2>&1; then
             echo "::error::Invalid SSH host key or no matching entry for VM_IP and VM_PORT."
@@ -102,6 +103,14 @@ jobs:
     steps:
       - *configure_ssh
 
+      - name: Restore previously trusted VM public key
+        if: steps.host_key.outputs.use_cache == 'true'
+        id: trusted_vm
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ssh/rajya_known_hosts
+          key: rajya-production-ssh-v1
+
       - name: Download deployment artifacts
         uses: actions/download-artifact@v4
         with:
@@ -127,8 +136,29 @@ jobs:
       - name: Create RAJYA directory on VM
         env:
           SSHPASS: ${{ secrets.VM_PASSWORD }}
+          USE_CACHE: ${{ steps.host_key.outputs.use_cache }}
+          CACHE_HIT: ${{ steps.trusted_vm.outputs.cache-hit }}
         run: |
-          sshpass -e ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=yes ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "umask 077; mkdir -p ~/RAJYA"
+          check=yes
+          hosts="$HOME/.ssh/known_hosts"
+          if [[ "$USE_CACHE" == true ]]; then
+            hosts="$HOME/.ssh/rajya_known_hosts"
+            if [[ "$CACHE_HIT" != true ]]; then
+              echo "::warning::No pinned or cached SSH key. Trusting the first VM connection. Set VM_HOST_KEY to verify the server independently."
+              check=accept-new
+            fi
+          fi
+          sshpass -e ssh -p ${{ secrets.VM_PORT }} -o UserKnownHostsFile="$hosts" -o StrictHostKeyChecking="$check" -o HashKnownHosts=yes -o UpdateHostKeys=no ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "umask 077; mkdir -p ~/RAJYA"
+          if [[ "$USE_CACHE" == true ]]; then
+            cp "$hosts" ~/.ssh/known_hosts
+          fi
+
+      - name: Remember first VM public key for later deployments
+        if: steps.host_key.outputs.use_cache == 'true' && steps.trusted_vm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ssh/rajya_known_hosts
+          key: rajya-production-ssh-v1
 
       - name: Copy deployment tarball to VM
         env:

@@ -24,6 +24,8 @@ The RAJYA workflow consumes the existing `RAJYA_ENV_FILE` Actions secret. An aut
 
 ### Production SSH setup
 
+Existing deployments can use the original VM secrets. With neither host key setting configured, the first SSH connection on a cache miss trusts the presented key automatically. The workflow saves the hashed host entry and public key in the `rajya-production-ssh-v1` Actions cache. Subsequent transfers and cache hits require a matching key. Cache eviction or unavailability repeats first-use trust, which exposes the SSH password to possible server impersonation. Set a verified key below to avoid this risk and bypass the cache.
+
 From a trusted VM console, run `cat /etc/ssh/ssh_host_ed25519_key.pub`. Copy only the public line beginning with `ssh-ed25519`. Never copy the private file without the `.pub` extension.
 
 In GitHub, open **Settings → Secrets and variables → Actions → Variables → New repository variable**. Set `VM_HOST_KEY` to the public line. The workflow uses `VM_IP` and `VM_PORT` to construct the host entry. Use the SSH port, not the RAJYA HTTP port.
