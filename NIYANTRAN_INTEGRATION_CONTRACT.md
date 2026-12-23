@@ -74,6 +74,7 @@ GET /api/v1/niyantran/traces
     "bucket_status": "STORED",
     "bucket_artifact_id": "892651a1-d6e9-4318-9d28-87dabeb14a61",
     "insightflow_status": "SENT",
+    "insightflow_audit_id": "df183a86-83e9-4499-bd28-d453b0e64c43",
     "keshav_status": "CONSUMED",
     "failure_reason": null,
     "trace_hash": "baecfe00bacf96a1b1cfa52707db79d06354f77b7b0d2d0e78d928cd647fc566"
@@ -126,8 +127,13 @@ GET /api/v1/niyantran/traces
 | `bucket_parent_hash` | `string \| null` | Previous hash. Null for the first stored artifact or when storage is unconfirmed. |
 | `bucket_artifact_id` | `string \| null` | Unique identifier of a confirmed Bucket record. |
 | `keshav_status` | `string` | `CONSUMED`, `MISMATCH`, `UNAVAILABLE` or `NOT_ATTEMPTED`. A consumed result also supplies `keshav_severity`. |
-| `insightflow_decision_id` | `string` | Correlation UUID for the InsightFlow event. Check delivery status separately. |
-| `insightflow_status` | `string` | `SENT`, `UNCONFIRMED`, `NOT_CONFIGURED`, `INCOMPLETE_CONFIG`, `ACCESS_DENIED` or `NOT_ATTEMPTED`. |
+| `insightflow_decision_id` | `string` | Original RAJYA execution ID for new InsightFlow events. Check delivery status separately. |
+| `insightflow_audit_id` | `string \| null` | Receipt from the separate InsightFlow audit store. |
+| `insightflow_lookup` | `string` | `PENDING`, `VERIFIED` or `UNCONFIRMED` after receipt. |
+| `insightflow_event` | `object` | Original event after authenticated read-back verification. |
+| `insightflow_latency_ms` | `number` | Time from enqueue to receipt, including backoff. |
+| `insightflow_rounds` | `integer` | Worker rounds including audit lookups. |
+| `insightflow_status` | `string` | `PENDING`, `DISABLED`, `CONFLICT`, `INVALID_PAYLOAD`, `SENT`, `UNCONFIRMED`, `NOT_CONFIGURED`, `INCOMPLETE_CONFIG`, `ACCESS_DENIED` or `NOT_ATTEMPTED`. |
 | `failure_reason` | `string \| null` | Structured error string on failure. `null` on `ALLOW`. |
 | `trace_hash` | `string` | SHA-256 hash of the full execution state. Use for replay verification. |
 

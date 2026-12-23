@@ -133,6 +133,9 @@ async def lifespan(app):
     stop = threading.Event()
     if os.getenv("BUCKET_RETRY_WORKER", "1") != "0":
         threading.Thread(target=worker, args=(stop,), daemon=True, name="bucket-delivery").start()
+    if os.getenv("INSIGHTFLOW_WORKER", "1") != "0":
+        from app.flow_outbox import worker as flow_worker
+        threading.Thread(target=flow_worker, args=(stop,), daemon=True, name="flow-delivery").start()
     try:
         yield
     finally:

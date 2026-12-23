@@ -391,8 +391,8 @@ from fastapi.responses import HTMLResponse
 from app.niyantran_streamer import get_recent_traces
 
 @app.get("/api/v1/niyantran/traces")
-def niyantran_traces(include_offline: bool = False):
-    return get_recent_traces(include_offline=include_offline)
+def niyantran_traces(include_offline: bool = False, limit: int = Query(50, ge=1, le=200)):
+    return get_recent_traces(limit=limit, include_offline=include_offline)
 
 @app.get("/panel", response_class=HTMLResponse)
 def control_panel():

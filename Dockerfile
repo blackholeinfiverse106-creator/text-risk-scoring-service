@@ -48,7 +48,8 @@ COPY scripts/ ./scripts/
 COPY ui/control_panel.html ./ui/control_panel.html
 
 # Ensure start script is executable and transfer ownership
-RUN sed -i 's/\r$//' ./scripts/start.sh && \
+RUN mkdir -p .rajya-data && chmod 700 .rajya-data && \
+    sed -i 's/\r$//' ./scripts/start.sh && \
     chmod +x ./scripts/start.sh && \
     chown -R enforcement:enforcement /srv/enforcement-gateway
 

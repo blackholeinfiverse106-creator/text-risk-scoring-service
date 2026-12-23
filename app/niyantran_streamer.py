@@ -53,12 +53,14 @@ def get_recent_traces(limit: int = 50, include_offline: bool = False) -> list[di
         with local_database("panel.sqlite3") as db:
             _init(db)
             from app.bucket_outbox import init, refresh
+            from app.flow_outbox import refresh as refresh_flow
             init(db)
             rows = db.execute("SELECT body FROM traces WHERE offline = 0 OR ? ORDER BY id DESC LIMIT ?",
                               (include_offline, limit))
             for row in rows:
                 entry = json.loads(row[0])
                 refresh(db, entry)
+                refresh_flow(db, entry)
                 entries.append(entry)
     except (OSError, sqlite3.Error, ValueError):
         logger.warning("Shared panel history unavailable", exc_info=True)

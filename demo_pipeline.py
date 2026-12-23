@@ -74,13 +74,15 @@ def run_end_to_end_demo(client=requests, base_url=BASE_URL):
                        ("RAJYA", "rajya_verdict"), ("Sarathi", "sarathi_status"),
                        ("Core", "core_status"), ("InsightFlow", "insightflow_status")]:
         print(f"{label}: {trace.get(key, 'UNKNOWN')}")
+    if trace.get("insightflow_audit_id"):
+        print("InsightFlow audit ID:", trace["insightflow_audit_id"])
     if trace.get("insightflow_decision_id"):
         print("InsightFlow decision ID:", trace["insightflow_decision_id"])
     print("Bucket status:", result.get("bucket_status", "UNKNOWN"))
     if os.getenv("RAJYA_OFFLINE_DEMO") != "1" and trace.get("insightflow_status") == "NOT_CONFIGURED":
         print("Set INSIGHTFLOW_TOKEN in .env or the sending process to enable telemetry.")
     if trace.get("insightflow_status") == "ACCESS_DENIED":
-        print("Insight access denied. Check INSIGHTFLOW_TOKEN and any configured Bridge permission.")
+        print("Insight access denied. Check INSIGHTFLOW_TOKEN and INSIGHT_CLIENT_ID.")
     if result.get("bucket_status") == "PENDING":
         print("Queued for live Bucket verification. Follow this execution in the panel.")
     if result.get("bucket_status") == "UNCONFIRMED":
@@ -116,7 +118,7 @@ def run_simulated_demo(*, live_bucket: bool):
             import mock_bucket_service
             print("OFFLINE DEMO | Simulated Core, KESHAV and CET | Local demo Bucket only", flush=True)
             bucket = stack.enter_context(TestClient(mock_bucket_service.app))
-        stack.enter_context(patch.dict(os.environ, BUCKET_RETRY_WORKER="0"))
+        stack.enter_context(patch.dict(os.environ, BUCKET_RETRY_WORKER="0", INSIGHTFLOW_WORKER="0"))
         gateway = stack.enter_context(TestClient(app))
 
         def dispatch(session, method, url, **kwargs):
@@ -159,10 +161,12 @@ def check_insightflow():
 
     decision_id = str(uuid.uuid4())
     trace_hash = hashlib.sha256(decision_id.encode()).hexdigest()
-    status = send_telemetry(decision_id, "DENY", 0.0, 1.0, trace_hash,
+    receipt = send_telemetry(decision_id, "DENY", 0.0, 1.0, trace_hash,
                             test_event=True)
-    print(f"InsightFlow: {status} | Decision ID: {decision_id}")
-    return status
+    print(f"InsightFlow: {receipt.status} | Decision ID: {decision_id}")
+    if receipt.audit_id:
+        print("Audit ID:", receipt.audit_id)
+    return receipt.status
 
 
 def run_offline_demo():

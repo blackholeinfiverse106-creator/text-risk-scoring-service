@@ -1012,6 +1012,8 @@ class EmittedEnforcementTelemetry:
     confidence: float
     trace_hash: str
     delivery_status: str = "NOT_ATTEMPTED"
+    audit_id: str | None = None
+    delivery_id: str | None = None
 
 
 # ============================================================
@@ -1082,14 +1084,17 @@ def emit_enforcement_telemetry(
     risk_score: float,
     confidence: float,
     trace_hash: str,
+    bucket_artifact_id: str | None = None,
 ) -> EmittedEnforcementTelemetry:
     from app.insight_client import send_telemetry
 
-    status = send_telemetry(execution_id, enforcement_decision, risk_score, confidence, trace_hash)
+    receipt = send_telemetry(execution_id, enforcement_decision, risk_score, confidence, trace_hash,
+                             bucket_artifact_id=bucket_artifact_id)
+    status = receipt.status
     logger.info("InsightFlow delivery for %s: %s", execution_id, status,
                 extra={"event_type": "insightbridge_enforcement_emission"})
     return EmittedEnforcementTelemetry(
-        execution_id, enforcement_decision, risk_score, confidence, trace_hash, status
+        execution_id, enforcement_decision, risk_score, confidence, trace_hash, status, receipt.audit_id, receipt.delivery_id
     )
 
 

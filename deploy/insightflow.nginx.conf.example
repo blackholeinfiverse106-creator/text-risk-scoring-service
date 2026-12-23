@@ -1,0 +1,30 @@
+# Example for an Nginx instance on the InsightFlow VM. Install inside http {}.
+# Replace the reserved hostname and certificate paths before nginx -t.
+log_format insightflow_safe '$time_iso8601 $request_method $uri $status $request_time';
+server {
+    listen 443 ssl;
+    server_name insightflow.example.invalid;
+    ssl_certificate /etc/nginx/tls/insightflow-fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/insightflow-key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    access_log /var/log/nginx/insightflow-access.log insightflow_safe;
+    error_log /var/log/nginx/insightflow-error.log warn;
+    client_max_body_size 64k;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 15s;
+    proxy_next_upstream off;
+    proxy_cache off;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Insight-Token $http_x_insight_token;
+
+    location ~ ^/(health|ready|telemetry)$ {
+        limit_except GET { deny all; }
+        proxy_pass http://127.0.0.1:8122;
+    }
+    location = /telemetry/ingest {
+        limit_except POST { deny all; }
+        proxy_pass http://127.0.0.1:8122;
+    }
+    location / { return 404; }
+}

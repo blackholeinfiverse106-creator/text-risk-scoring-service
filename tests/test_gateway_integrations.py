@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 import mock_bucket_service as bucket
 from app import layer5_bucket as ledger
-from app.insight_client import flow_decision_id, send_telemetry
+from app.insight_client import send_telemetry
 from app.layer3_dgic import compute_envelope_hash
 from app.main import app
 
@@ -20,6 +20,8 @@ gateway = TestClient(app)
 def services(monkeypatch):
     for name in ("KESHAV_SERVICE_URL", "INSIGHTBRIDGE_URL", "INSIGHTCORE_URL", "INSIGHTFLOW_URL"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("INSIGHTFLOW_ENABLED", "true")
+    monkeypatch.setenv("INSIGHTFLOW_URL", "https://example.invalid")
     mock_bucket = TestClient(bucket.app)
     calls = []
     overrides = {}
@@ -41,8 +43,12 @@ def services(monkeypatch):
             return reply({"access_token": "core-jwt"})
         if path == "/enforce":
             return reply({"decision": "ALLOW"})
+        if path == "/ready":
+            return reply({"status": "ready"})
+        if path == "/telemetry":
+            return reply({"events": [{**calls[-2][1]["json"], "audit_id": "audit-1"}]})
         if path == "/telemetry/ingest":
-            return reply({"status": "ingested", "decision_id": data["decision_id"]})
+            return reply({"status": "ingested", "decision_id": data["decision_id"], "audit_id": "audit-1"})
         if path in {"/execute_task", "/validate"}:
             return reply({"status": "success"})
         pytest.fail(f"Unexpected outbound call to {path}")
@@ -185,38 +191,42 @@ def test_flow_token_is_independent(services, monkeypatch):
     result, trace = invoke()
     assert trace["insightflow_status"] == "SENT"
     url, kwargs = calls[-1]
-    assert url == "http://163.128.209.18:8031/telemetry/ingest"
+    assert url == "https://example.invalid/telemetry/ingest"
     assert kwargs["headers"] == {"X-Insight-Token": "test-flow"}
-    assert kwargs["json"]["event_type"] == "decision.made"
-    assert kwargs["json"]["decision_id"] == flow_decision_id(result["execution_id"])
+    assert kwargs["json"]["event_type"] == "enforcement_decision"
+    assert kwargs["json"]["decision_id"] == result["execution_id"]
     assert kwargs["json"]["decision_id"] == trace["insightflow_decision_id"]
     assert result["execution_id"] in kwargs["json"]["reason"]
     assert kwargs["json"]["decision"] == result["enforcement_decision"]
-    assert set(kwargs["json"]) == {"event_type", "decision_id", "client_id", "decision", "reason", "timestamp"}
+    assert trace["insightflow_audit_id"] == "audit-1"
+    for field in ("execution_id", "risk_score", "confidence", "bucket_artifact_id"):
+        assert kwargs["json"][field] == result[field]
+    assert kwargs["json"]["trace_id"] == result["trace_hash"]
     assert not any(url.endswith(("/auth/issue", "/enforce")) for url, _ in calls)
 
 
-@pytest.mark.parametrize("permitted", [True, False])
-def test_core_and_bridge_authorize_only_the_configured_permission(services, monkeypatch, permitted):
-    calls, overrides, _ = services
-    for key, value in {"INSIGHT_CLIENT_ID": "test-client", "INSIGHT_CLIENT_SECRET": "test-secret",
-                       "INSIGHTBRIDGE_RESOURCE": "events", "INSIGHTBRIDGE_ACTION": "write",
-                       "INSIGHTFLOW_TOKEN": "test-flow"}.items():
-        monkeypatch.setenv(key, value)
-    if not permitted:
-        overrides["/enforce"] = lambda _: reply({"decision": "DENY"})
-    status = send_telemetry("test-id", "DENY", 0.8, 0.5, "a" * 64)
-    assert calls[0][0] == "http://163.128.209.18:8030/auth/issue"
-    assert calls[0][1]["json"] == {"client_id": "test-client", "client_secret": "test-secret"}
-    assert calls[1][0] == "http://163.128.209.18:8029/enforce"
-    assert calls[1][1]["headers"] == {"Authorization": "Bearer core-jwt"}
-    assert calls[1][1]["json"] == {"resource": "events", "action": "write"}
-    if permitted:
-        assert status == "SENT"
-        assert calls[2][1]["headers"] == {"X-Insight-Token": "test-flow"}
-    else:
-        assert status == "ACCESS_DENIED"
-        assert len(calls) == 2
+@pytest.mark.parametrize("decision", ["ALLOW", "DENY", "ABSTAIN", "FAILED"])
+def test_direct_flow_ignores_legacy_bridge_settings(services, monkeypatch, decision):
+    calls, _, _ = services
+    monkeypatch.setenv("INSIGHTFLOW_TOKEN", "test-token")
+    monkeypatch.setenv("INSIGHT_CLIENT_SECRET", "unused")
+    receipt = send_telemetry("demo-1", decision, 0.5, 1.0, "trace-1")
+    assert receipt.status == "SENT"
+    assert len(calls) == 1
+    assert calls[0][1]["json"]["decision"] == decision
+    assert "bucket_artifact_id" not in calls[0][1]["json"]
+
+
+def test_production_hold_and_insecure_urls(services, monkeypatch):
+    calls, _, _ = services
+    monkeypatch.setenv("INSIGHTFLOW_TOKEN", "old")
+    monkeypatch.delenv("INSIGHTFLOW_ENABLED")
+    assert send_telemetry("id", "DENY", 0, 1, "hash").status == "DISABLED"
+    monkeypatch.setenv("INSIGHTFLOW_ENABLED", "true")
+    for url in ("http://example.invalid:8031", "http://example.invalid:8122"):
+        monkeypatch.setenv("INSIGHTFLOW_URL", url)
+        assert send_telemetry("id", "DENY", 0, 1, "hash").status == "INCOMPLETE_CONFIG"
+    assert not calls
 
 
 def test_readback_can_confirm_missing_hash(services):
@@ -488,13 +498,14 @@ def test_live_demo_hands_off_to_running_worker(services):
     assert not bucket_outbox.worker_ready(ledger.DEPLOYED_BUCKET_URL)
 
 
-def test_live_demo_flow_from_env_and_offline_isolation(services, tmp_path, capsys):
+def test_live_demo_flow_from_env_and_offline_isolation(services, tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("INSIGHTFLOW_URL")
     from demo_pipeline import run_simulated_demo
     calls, _, _ = services
     (tmp_path / ".env").write_text(
-        "INSIGHTFLOW_TOKEN=private-test-value\nINSIGHT_CLIENT_ID=rajya-test\n"
+        "INSIGHTFLOW_TOKEN=private-test-value\nINSIGHT_CLIENT_ID=text_risk_scoring_service\n"
         "INSIGHTFLOW_URL=https://example.invalid/flow/\n", encoding="utf-8")
-    services[1]["/flow/telemetry/ingest"] = lambda d: reply({"status": "ingested", "decision_id": d["decision_id"]})
+    services[1]["/flow/telemetry/ingest"] = lambda d: reply({"status": "ingested", "decision_id": d["decision_id"], "audit_id": "audit-2"})
     result = run_simulated_demo(live_bucket=True)
     flow = [(url, args) for url, args in calls if url.endswith("/telemetry/ingest")]
     assert len(flow) == 1
@@ -502,8 +513,8 @@ def test_live_demo_flow_from_env_and_offline_isolation(services, tmp_path, capsy
     assert url == "https://example.invalid/flow/telemetry/ingest"
     assert args["headers"] == {"X-Insight-Token": "private-test-value"}
     assert args["allow_redirects"] is False
-    assert args["json"]["decision_id"] == flow_decision_id(result["execution_id"])
-    assert args["json"]["client_id"] == "rajya-test"
+    assert args["json"]["decision_id"] == result["execution_id"]
+    assert args["json"]["client_id"] == "text_risk_scoring_service"
     assert "SIMULATED_CORE_LIVE_BUCKET" in args["json"]["reason"]
     assert gateway.get("/api/v1/niyantran/traces").json()[0]["insightflow_status"] == "SENT"
     calls.clear()
@@ -513,6 +524,10 @@ def test_live_demo_flow_from_env_and_offline_isolation(services, tmp_path, capsy
 
 
 @pytest.mark.parametrize("http,body,expected", [
+    (422, {}, "INVALID_PAYLOAD"),
+    (200, {"status": "ingested", "decision_id": "case-1"}, "UNCONFIRMED"),
+    (200, {"status": "ingested", "decision_id": "case-1", "audit_id": " "}, "UNCONFIRMED"),
+    (201, {"status": "ingested", "decision_id": "case-1", "audit_id": "audit"}, "UNCONFIRMED"),
     (403, {"detail": "Invalid Ingestion Token"}, "ACCESS_DENIED"),
     (401, {}, "ACCESS_DENIED"),
     (200, {"detail": "unknown"}, "UNCONFIRMED"),
@@ -539,8 +554,104 @@ def test_insightflow_check_does_not_dispatch_task_or_write_bucket(services, monk
     assert not calls
     monkeypatch.setenv("INSIGHTFLOW_TOKEN", "test-token")
     assert check_insightflow() == "SENT"
-    assert len(calls) == 1
-    url, kwargs = calls[0]
+    assert [urlsplit(url).path for url, _ in calls] == ["/ready", "/telemetry/ingest", "/telemetry"]
+    assert calls[-1][1]["params"]["audit_id"] == "audit-1"
+    assert calls[-1][1]["headers"] == {"X-Insight-Token": "test-token"}
+    url, kwargs = calls[1]
     assert url.endswith("/telemetry/ingest")
     assert UUID(kwargs["json"]["decision_id"]).version == 4
     assert "No task executed" in kwargs["json"]["reason"]
+
+
+def test_flow_retries_exact_event(services, monkeypatch):
+    calls, overrides, _ = services
+    monkeypatch.setenv("INSIGHTFLOW_TOKEN", "fixture")
+    monkeypatch.setattr("app.insight_client.time.sleep", lambda _: None)
+    overrides["/telemetry/ingest"] = Mock(side_effect=[
+        requests.Timeout(), reply({}, 503),
+        reply({"status": "ingested", "decision_id": "demo", "audit_id": "audit"})])
+    receipt = send_telemetry("demo", "ALLOW", 0.15, 1.0, "trace")
+    assert receipt.audit_id == "audit"
+    assert len(calls) == 3 and calls[0] == calls[1] == calls[2]
+
+
+@pytest.mark.parametrize("code,status", [(403, "ACCESS_DENIED"), (409, "CONFLICT"), (422, "INVALID_PAYLOAD")])
+def test_flow_permanent_errors_are_not_retried(services, monkeypatch, code, status):
+    calls, overrides, _ = services
+    monkeypatch.setenv("INSIGHTFLOW_TOKEN", "fixture")
+    overrides["/telemetry/ingest"] = lambda _: reply({}, code)
+    assert send_telemetry("demo", "DENY", 0.15, 1, "trace").status == status
+    assert len(calls) == 1
+
+
+def test_flow_preflight_and_no_duplicate_after_failed_lookup(services, monkeypatch):
+    calls, overrides, _ = services
+    monkeypatch.setenv("INSIGHTFLOW_TOKEN", "fixture")
+    overrides["/ready"] = lambda _: reply({}, 503)
+    assert send_telemetry("demo", "DENY", 0, 1, "trace", test_event=True).status == "NOT_READY"
+    assert len(calls) == 1
+    overrides.clear()
+    overrides["/telemetry"] = lambda _: reply({"events": []})
+    receipt = send_telemetry("demo", "DENY", 0, 1, "trace", test_event=True)
+    assert receipt.status == "LOOKUP_UNCONFIRMED" and receipt.audit_id == "audit-1"
+    assert sum(url.endswith("/ingest") for url, _ in calls) == 1
+
+
+def test_flow_restart_replays_original_event_and_verifies(services, monkeypatch):
+    from app import flow_outbox
+    from app.niyantran_streamer import local_database
+    calls, overrides, _ = services
+    monkeypatch.setenv("INSIGHTFLOW_TOKEN", "private-token")
+    monkeypatch.setattr("app.insight_client.time.sleep", lambda _: None)
+    overrides["/telemetry/ingest"] = lambda _: reply({}, 503)
+    result, trace = invoke()
+    original = calls[-1][1]["json"].copy()
+    assert trace["insightflow_retry_pending"]
+    assert trace["insightflow_status"] == "UNCONFIRMED"
+    with local_database("panel.sqlite3") as db:
+        db.execute("UPDATE flow_jobs SET due=0")
+        assert "private-token" not in str(db.execute("SELECT * FROM flow_jobs").fetchall())
+    monkeypatch.setenv("INSIGHTFLOW_ENABLED", "false")
+    assert flow_outbox.process_once() is None
+    monkeypatch.setenv("INSIGHTFLOW_ENABLED", "true")
+    monkeypatch.setenv("INSIGHTFLOW_URL", "https://other.invalid")
+    assert flow_outbox.process_once() is None
+    monkeypatch.setenv("INSIGHTFLOW_URL", "https://example.invalid")
+    overrides.clear()
+    assert flow_outbox.process_once().status == "SENT"
+    assert calls[-1][1]["json"] == original
+    assert flow_outbox.process_once().audit_id == "audit-1"
+    assert flow_outbox.process_once() is None
+    saved = gateway.get("/api/v1/niyantran/traces?limit=200").json()[0]
+    assert saved["insightflow_event"] == original
+    assert saved["insightflow_status"] == "SENT"
+    assert saved["insightflow_lookup"] == "VERIFIED"
+    assert saved["insightflow_latency_ms"] >= 0
+    assert saved["insightflow_audit_id"] == "audit-1"
+    assert saved["bucket_artifact_id"] == result["bucket_artifact_id"]
+    assert sum(url.endswith("/execute_task") for url, _ in calls) == 1
+
+
+def test_flow_worker_claim_and_failed_lookup_never_reposts(services, monkeypatch):
+    from app import flow_outbox
+    from app.niyantran_streamer import local_database
+    calls, overrides, _ = services
+    monkeypatch.setenv("INSIGHTFLOW_TOKEN", "fixture")
+    monkeypatch.setattr(flow_outbox.running, "is_set", lambda: True)
+    _, trace = invoke()
+    assert trace["insightflow_status"] == "PENDING"
+    assert not any(url.endswith("/telemetry/ingest") for url, _ in calls)
+    assert flow_outbox.process_once().status == "SENT"
+    event = calls[-1][1]["json"]
+    overrides["/telemetry"] = lambda _: reply({"events": [{**event, "audit_id": "wrong"}]})
+    flow_outbox.process_once()
+    pending = gateway.get("/api/v1/niyantran/traces").json()[0]
+    assert pending["insightflow_lookup"] == "PENDING"
+    assert "insightflow_event" not in pending
+    with local_database("panel.sqlite3") as db:
+        db.execute("UPDATE flow_jobs SET due=0")
+    overrides["/telemetry"] = lambda _: reply({"events": [{**event, "audit_id": "audit-1"}]})
+    flow_outbox.process_once()
+    assert gateway.get("/api/v1/niyantran/traces").json()[0]["insightflow_lookup"] == "VERIFIED"
+    assert sum(url.endswith("/telemetry/ingest") for url, _ in calls) == 1
+    assert gateway.get("/api/v1/niyantran/traces?limit=201").status_code == 422

@@ -18,26 +18,19 @@ The [configuration template](../.env.example) lists the defaults. Compose reads 
 
 | Service setting | Live base URL | Operation |
 |---|---|---|
-| `INSIGHTCORE_URL` | http://163.128.209.18:8030 | POST `/auth/issue` for an optional Bridge authorization check |
-| `INSIGHTBRIDGE_URL` | http://163.128.209.18:8029 | POST `/enforce` with the Core bearer JWT and configured resource/action |
-| `INSIGHTFLOW_URL` | http://163.128.209.18:8031 | POST `/telemetry/ingest` using `X-Insight-Token` |
+| `INSIGHTFLOW_URL` | `http://163.128.209.18:8122` (provisional) | Replace with the approved HTTPS base before enabling authenticated ingestion |
 | `KESHAV_SERVICE_URL` | http://163.128.209.18:5003 | POST `/api/v1/analysis/preview` for analysis without a second TANTRA dispatch |
 | `BUCKET_SERVICE_URL` | http://163.128.209.18:8012 | Chain state, single artifact append, lookup and paged listing |
 
 The supplied URLs use HTTP. Use a protected network or override the URLs with TLS endpoints before transmitting credentials or private data. Keep secret values out of source, build arguments and logs. Rotate any previously committed live key.
 
-### Insight credentials
+### InsightFlow deployment hold
 
-Run `python demo_pipeline.py --check-insightflow` to send a single labelled synthetic decision without running a task or writing to Bucket. The command prints a decision ID and returns exit code zero only on a positive receipt. Use a trusted transport for ingestion credentials.
+Keep `INSIGHTFLOW_ENABLED=false` until the approved HTTPS route to the deployed service and secure token handoff are confirmed. See [the deployment checklist](insightflow-owner.md). The confirmed deployment port is 8122. The public HTTPS hostname remains pending. Port 8031 is unrelated.
 
-Both the running gateway and `python demo_pipeline.py --live-bucket` read Insight settings from the project root `.env` for each event. Process environment variables take precedence. For Compose, recreate the container after changing injected settings. The offline demo never sends telemetry. Simulated runs include a simulation label in the event reason.
+The gateway and live demo read InsightFlow settings from the project root `.env` for each event. Environment variables take precedence. Recreate Compose containers after updating injected settings. Offline runs never send telemetry. The client posts directly with its dedicated raw token. InsightCore and InsightBridge credentials are unnecessary.
 
-The [InsightFlow handler](https://github.com/blackholeinfiverse74-svg/InsightCore/blob/c0790d6633284f2d1f4790116b23dd8e7a50ca79/insight-flow/main.py#L24-L57) compares the raw `X-Insight-Token` header with its own `INGESTION_TOKEN`. Use the [owner deployment notes](insightflow-owner.md) to resolve a token mismatch. The service rejects a missing ingestion token with HTTP 403. The panel reports `ACCESS_DENIED` on HTTP 401 or 403 and `UNCONFIRMED` for failed or unrecognized acknowledgements. `SENT` requires `status=ingested` and an exact decision ID match. The `decision.made` event carries a UUID. A non-UUID RAJYA execution ID maps deterministically to a UUIDv5 and remains available in the reason. The panel inspector exposes `insightflow_decision_id`. Neither the execution outcome nor Bucket persistence depends on this result.
-
-
-- Supply the dedicated `INSIGHTFLOW_TOKEN` through deployment secrets. Set `INSIGHT_CLIENT_ID` to the owner-assigned identifier. The default label is `text_risk_scoring_service`. Missing Flow credentials produce `NOT_CONFIGURED` and no outbound event.
-- To check permission for telemetry, configure `INSIGHT_CLIENT_SECRET`, `INSIGHTBRIDGE_RESOURCE` and `INSIGHTBRIDGE_ACTION` together using values assigned by the owner. The [client](../app/insight_client.py) requests a JWT from InsightCore and passes it only to InsightBridge. Missing parts, denied permission or a failed exchange prevent delivery. Leaving all three blank selects direct InsightFlow delivery with its dedicated token.
-- InsightCore and InsightBridge leave successful response bodies unspecified in OpenAPI. The client accepts a JWT under `access_token`, `token` or `jwt`, and checks for an explicit `ALLOW` decision or `allowed=true` from Bridge. Confirm these response fields with the owner when provisioning credentials. The Bridge check applies only to telemetry. RAJYA remains responsible for action approval.
+The event uses the original execution ID as both decision and execution ID. It includes the trace hash, risk, confidence and any already confirmed RAJYA Bucket artifact ID. InsightFlow stores its own audit record. A matching HTTP 200 acknowledgement with status `ingested` and an audit ID is required for `SENT`. Delivery failures leave the enforcement verdict and RAJYA ledger unchanged.
 
 ## Execution sequence
 
@@ -65,8 +58,9 @@ sequenceDiagram
     else Rejected before Core
         G->>G: Skip task and storage
     end
-    opt Flow configured and permitted
+    opt Flow enabled and configured
         G->>F: Send terminal decision with dedicated Flow token
+        F-->>G: Return decision and audit IDs after audit persistence
     end
     G->>G: Record Niyantran state
     G-->>A: Return invocation result
@@ -100,7 +94,7 @@ The [mock](../mock_bucket_service.py) uses port 8001 when run directly. Set `BUC
 
 ## Reading the dashboard
 
-Open `/panel` on the gateway, normally port 8000 locally or 8015 through Compose. The Docker image copies the HTML file and checks that the runtime user can read it. The dashboard polls `/api/v1/niyantran/traces?include_offline=true` every three seconds for the latest 50 rows. The API excludes offline demo rows by default. The gateway retains 200 recent traces across processes and restarts. History created before this change existed only in worker memory.
+Open `/panel` on the gateway, normally port 8000 locally or 8015 through Compose. The Docker image copies the HTML file and checks that the runtime user can read it. The dashboard polls `/api/v1/niyantran/traces?include_offline=true` every three seconds for the latest 200 rows. The API excludes offline demo rows by default. The default API response contains 50 rows. The gateway retains 200 recent traces across processes and restarts. History created before this change existed only in worker memory.
 
 The gateway and CLI use `.rajya-data/` in the repository by default. Compose bind-mounts this folder. For separate installations, point `RAJYA_STATE_DIR` at the same writable local directory and restrict access to the service accounts. The folder contains panel history (`panel.sqlite3`), offline artifacts (`offline.sqlite3`) and standalone mock artifacts (`mock.sqlite3`). Each ledger starts with a null parent. The next artifact references the last accepted hash from that ledger. Live writes always consult the shared Bucket head, even on the first run from a new machine.
 

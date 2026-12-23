@@ -28,7 +28,7 @@ jobs:
 
       - name: Validate Docker Compose files
         run: |
-          docker compose -f docker-compose.production.yml config
+          docker compose -f docker-compose.production.yml config --quiet
 
       - name: Upload deployment artifacts
         uses: actions/upload-artifact@v4
@@ -78,38 +78,56 @@ jobs:
           name: deployment-artifacts
 
       - name: Create env file from secrets
+        env:
+          RAJYA_ENV: ${{ secrets.RAJYA_ENV_FILE || secrets.ENV_FILE }}
         run: |
-          cat <<'EOF' > .env
-          ${{ secrets.RAJYA_ENV_FILE || secrets.ENV_FILE }}
-          EOF
+          umask 077
+          test -n "$RAJYA_ENV"
+          printf '%s\n' "$RAJYA_ENV" > .env
 
       - name: Tar deployment files
         run: |
+          umask 077
           tar -czf deployment.tar.gz docker-compose.production.template.yml .env
+
+      - name: Verify deployment host key configuration
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+        run: |
+          test -n "$VM_KNOWN_HOSTS" || { echo "Missing verified VM_KNOWN_HOSTS"; exit 1; }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
 
       - name: Install sshpass
         run: |
           sudo apt-get update && sudo apt-get install -y sshpass
 
       - name: Create RAJYA directory on VM
+        env:
+          SSHPASS: ${{ secrets.VM_PASSWORD }}
         run: |
-          sshpass -p "${{ secrets.VM_PASSWORD }}" ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "mkdir -p ~/RAJYA"
+          sshpass -e ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=yes ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "umask 077; mkdir -p ~/RAJYA"
 
       - name: Copy deployment tarball to VM
+        env:
+          SSHPASS: ${{ secrets.VM_PASSWORD }}
         run: |
-          sshpass -p "${{ secrets.VM_PASSWORD }}" scp -P ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no deployment.tar.gz ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }}:~/RAJYA/deployment.tar.gz
+          sshpass -e scp -P ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=yes deployment.tar.gz ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }}:~/RAJYA/deployment.tar.gz
 
       - name: Deploy production stack on VM
+        env:
+          SSHPASS: ${{ secrets.VM_PASSWORD }}
         run: |
-          sshpass -p "${{ secrets.VM_PASSWORD }}" ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
+          sshpass -e ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=yes ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
             set -euo pipefail
             cd ~/RAJYA
             
-            # Clean directory first, keeping docs folder (Release History) and the tarball
-            find . -mindepth 1 ! -name docs ! -path './docs/*' ! -name deployment.tar.gz -exec rm -rf {} +
-            
+            # Replace only the release files. Retain state and rollback history.
+            umask 077
             # Extract deployment archive and clean up tarball
-            tar -xzf deployment.tar.gz
+            tar -xzf deployment.tar.gz docker-compose.production.template.yml .env
+            chmod 600 .env
             rm -f deployment.tar.gz
             
             # Confirm Docker availability
@@ -129,7 +147,7 @@ jobs:
             sed "s|IMG_TAG|${{ needs.build.outputs.sha_short }}|g" docker-compose.production.template.yml > docker-compose.production.yml
             
             # Validate compose configuration
-            docker compose -f docker-compose.production.yml config
+            docker compose -f docker-compose.production.yml config --quiet
             
             # Pull production image
             docker compose -f docker-compose.production.yml pull
@@ -172,14 +190,16 @@ jobs:
               sleep 10
             done
             
-            # Prune old images while preserving recently built ones (last 7 days / 168 hours) to speed up rollbacks
-            docker image prune -af --filter "until=168h"
+
+
           EOF
 
       - name: Update Release Documentation on Success
         if: success()
+        env:
+          SSHPASS: ${{ secrets.VM_PASSWORD }}
         run: |
-          sshpass -p "${{ secrets.VM_PASSWORD }}" ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
+          sshpass -e ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=yes ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
             set -euo pipefail
             cd ~/RAJYA
             if [ ! -f docs/RELEASE_HISTORY.md ]; then
@@ -195,8 +215,10 @@ jobs:
 
       - name: Save persistent Release History
         if: always()
+        env:
+          SSHPASS: ${{ secrets.VM_PASSWORD }}
         run: |
-          sshpass -p "${{ secrets.VM_PASSWORD }}" ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
+          sshpass -e ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=yes ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
             set -euo pipefail
             cd ~/RAJYA
             if [ -f docs/RELEASE_HISTORY.md ]; then
@@ -211,13 +233,24 @@ jobs:
     if: always() && needs.deploy.result == 'failure'
     runs-on: ubuntu-latest
     steps:
+      - name: Verify deployment host key configuration
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+        run: |
+          test -n "$VM_KNOWN_HOSTS" || { echo "Missing verified VM_KNOWN_HOSTS"; exit 1; }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
       - name: Install sshpass
         run: |
           sudo apt-get update && sudo apt-get install -y sshpass
 
       - name: Automatic Rollback on Failure
+        env:
+          SSHPASS: ${{ secrets.VM_PASSWORD }}
         run: |
-          sshpass -p "${{ secrets.VM_PASSWORD }}" ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
+          sshpass -e ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=yes ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
             set -euo pipefail
             cd ~/RAJYA
             

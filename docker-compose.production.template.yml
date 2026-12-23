@@ -12,6 +12,8 @@ services:
     restart: unless-stopped
     ports:
       - "${GATEWAY_PORT:-8015}:8000"
+    volumes:
+      - rajya_state:/srv/enforcement-gateway/.rajya-data
     env_file:
       - .env
     environment:
@@ -34,3 +36,6 @@ services:
 networks:
   rajya_network:
     driver: bridge
+
+volumes:
+  rajya_state:

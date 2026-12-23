@@ -59,6 +59,11 @@
             box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
         }
         .card h2 { font-size: 1.125rem; margin-bottom: 1rem; color: var(--text-muted); }
+        .search-row { display:flex; flex-wrap:wrap; gap:0.75rem; align-items:center; margin-bottom:1rem; }
+        .search-row input { flex:1; min-width:10rem; padding:.7rem; background:var(--bg); color:var(--text);
+            border:1px solid var(--border); border-radius:.4rem; }
+        .flow-meta, .search-row span { color:var(--text-muted); font-size:.8rem; }
+        .flow-meta { margin-top:.4rem; line-height:1.5; }
         .table-container {
             overflow-x: auto;
             max-height: 60vh;
@@ -110,6 +115,11 @@
     <div class="grid">
         <div class="card">
             <h2>Niyantran Canonical State Stream</h2>
+            <div class="search-row">
+                <input type="search" id="trace-search" aria-label="Search recent records by ID"
+                       placeholder="Execution, decision, trace, audit or artifact ID">
+                <span id="trace-count" aria-live="polite"></span>
+            </div>
             <div class="table-container">
                 <table>
                     <thead>
@@ -137,7 +147,19 @@
     </div>
 
     <script>
+        let allTraces = [];
         let currentTraces = [];
+        function filterTraces() {
+            const query = document.getElementById('trace-search').value.trim().toLowerCase();
+            currentTraces = allTraces.filter(t => !query ||
+                [t.execution_id, t.trace_hash, t.insightflow_decision_id, t.insightflow_audit_id,
+                 t.bucket_artifact_id, t.bucket_delivery_id].some(id => id && id.toLowerCase().includes(query)));
+            document.getElementById('trace-count').textContent = currentTraces.length + ' of ' + allTraces.length + ' recent runs';
+            renderTraces();
+            const active = currentTraces.findIndex(t => t.execution_id === selectedExecution);
+            if (active >= 0) showDetails(active);
+            else document.getElementById('trace-details').textContent = 'Select a run to inspect its audit details.';
+        }
         let selectedExecution = null;
         const recordedTime = new Intl.DateTimeFormat('en-IN', {
             timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit',
@@ -171,13 +193,11 @@
 
         async function fetchTraces() {
             try {
-                const res = await fetch('/api/v1/niyantran/traces?include_offline=true', {cache: 'no-store'});
+                const res = await fetch('/api/v1/niyantran/traces?include_offline=true&limit=200', {cache: 'no-store'});
                 if (!res.ok) throw new Error('Could not refresh traces');
                 const traces = await res.json();
-                currentTraces = traces;
-                renderTraces();
-                const active = traces.findIndex(t => t.execution_id === selectedExecution);
-                if (active >= 0) showDetails(active);
+                allTraces = traces;
+                filterTraces();
             } catch (err) {
                 document.getElementById('trace-list').textContent = 'Trace history unavailable';
                 console.error("Failed to fetch traces", err);
@@ -268,9 +288,21 @@
                 }
                 const flow = trace.insightflow_status || 'UNKNOWN';
                 const flowCell = addCell(flow, flow === 'SENT' ? 'allow' :
-                    flow === 'ACCESS_DENIED' || flow === 'UNCONFIRMED' ? 'deny' : 'abstain');
+                    ['ACCESS_DENIED', 'UNCONFIRMED', 'CONFLICT', 'INVALID_PAYLOAD'].includes(flow) ? 'deny' : 'abstain');
+                if (trace.insightflow_audit_id) flowCell.title = 'Audit ID ' + trace.insightflow_audit_id;
+                const meta = [];
+                if (trace.insightflow_lookup) meta.push('Read-back ' + trace.insightflow_lookup.toLowerCase());
+                if (Number.isFinite(trace.insightflow_latency_ms)) meta.push(trace.insightflow_latency_ms + ' ms');
+                if (trace.insightflow_rounds) meta.push('Round ' + trace.insightflow_rounds);
+                if (trace.insightflow_retry_pending && flow === 'UNCONFIRMED') meta.push('Retry queued');
+                if (meta.length) {
+                    const detail = document.createElement('div');
+                    detail.className = 'flow-meta';
+                    detail.textContent = meta.join(' · ');
+                    flowCell.appendChild(detail);
+                }
                 if (flow === 'ACCESS_DENIED') {
-                    flowCell.title = 'Check the InsightFlow ingestion token and any configured Bridge permission.';
+                    flowCell.title = 'Check the InsightFlow ingestion token and registered client ID.';
                 }
                 tbody.appendChild(tr);
             });
@@ -282,6 +314,7 @@
             document.getElementById('trace-details').textContent = JSON.stringify(trace, null, 2);
         }
 
+        document.getElementById('trace-search').addEventListener('input', filterTraces);
         // Poll every 3 seconds
         setInterval(fetchHealth, 5000);
         setInterval(fetchTraces, 3000);

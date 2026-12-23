@@ -392,11 +392,12 @@ def invoke_mandala(
         )
         telemetry = emit_enforcement_telemetry(
             execution_id, result.enforcement_decision.value, result.risk_score,
-            result.confidence, result.trace_hash,
+            result.confidence, result.trace_hash, bucket_artifact_id=result.bucket_artifact_id,
         )
-        from app.insight_client import flow_decision_id
+        niyantran_state["insightflow_delivery_id"] = telemetry.delivery_id
+        niyantran_state["insightflow_audit_id"] = telemetry.audit_id
         niyantran_state["insightflow_status"] = telemetry.delivery_status
-        niyantran_state["insightflow_decision_id"] = flow_decision_id(execution_id)
+        niyantran_state["insightflow_decision_id"] = execution_id
         niyantran_state["risk_score"] = result.risk_score
         niyantran_state["confidence"] = result.confidence
         niyantran_state["trace_hash"] = result.trace_hash
